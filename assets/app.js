@@ -1134,6 +1134,7 @@ function ouvrirReglages() {
       <h3>Images (personnages, références)</h3>
       <select data-champ="ia.image">${MODELES_IMAGE.map(m => `<option value="${m.id}" ${ia.image === m.id ? "selected" : ""}>${m.nom}</option>`).join("")}</select>
       <h3>Vidéos des scènes</h3>
+      <p class="petit">Pour les vidéos avec Grok Bot (puis Grok Imagine si plus de crédit), choisis « Grok Bot via Claude in Chrome ». Le choix « Grok » ci-dessus ne sert qu'à écrire les histoires.</p>
       <select data-champ="ia.video" data-rendre-reglages>${MODELES_VIDEO.map(m => `<option value="${m.id}" ${ia.video === m.id ? "selected" : ""}>${m.nom}</option>`).join("")}</select>
       <label class="ch">Durée d'une scène
         <select data-champ="ia.secondes" data-nombre>${(MODELES_VIDEO.find(m => m.id === ia.video)?.durees || [8]).map(d => `<option value="${d}" ${ia.secondes === d ? "selected" : ""}>${d} secondes</option>`).join("")}</select></label>
