@@ -78,6 +78,14 @@ const STYLES_BRUTS = [
 ];
 const STYLES = STYLES_BRUTS.map(([id, nom, prompt, pal, motif], i) => ({ id, nom, prompt, pal, motif, num: i + 1 }));
 
+const FORMATS_COUV = [
+  { id: "3:4", nom: "3:4", usage: "Couverture · Pinterest", w: 3, h: 4 },
+  { id: "9:16", nom: "9:16", usage: "TikTok · Reels · Shorts", w: 9, h: 16 },
+  { id: "16:9", nom: "16:9", usage: "Miniature YouTube", w: 16, h: 9 },
+  { id: "1:1", nom: "1:1", usage: "Instagram", w: 1, h: 1 },
+  { id: "4:5", nom: "4:5", usage: "Fil Instagram", w: 4, h: 5 }
+];
+
 const FORMATS = [
   { id: "9:16", nom: "Vertical 9:16", usage: "TikTok · Reels · Shorts", w: 9, h: 16 },
   { id: "16:9", nom: "Paysage 16:9", usage: "YouTube · TV", w: 16, h: 9 },
@@ -156,17 +164,20 @@ const MOTEURS_TEXTE = {
   grok: { nom: "Grok", sous: "xAI · texte uniquement", modeles: ["x-ai/grok-4", "grok-4", "x-ai/grok-3", "grok-3", "grok-beta"] }
 };
 const MODELES_IMAGE = [
+  { id: "chatgpt-chrome", nom: "ChatGPT via Claude in Chrome (ton abonnement)", ref: false, chrome: true },
   { id: "gpt-image-1", nom: "ChatGPT Images (gpt-image-1)", ref: false },
   { id: "gemini-2.5-flash-image-preview", nom: "Gemini Image (garde les visages)", ref: true },
   { id: "dall-e-3", nom: "DALL·E 3", ref: false },
   { id: "black-forest-labs/FLUX.1-schnell", nom: "FLUX schnell (rapide)", ref: false }
 ];
 const MODELES_VIDEO = [
+  { id: "grok-chrome", nom: "Grok Bot via Claude in Chrome (puis Grok Imagine)", durees: [6, 10], chrome: true },
   { id: "sora-2", nom: "Sora 2 (ChatGPT)", durees: [4, 8, 12] },
   { id: "sora-2-pro", nom: "Sora 2 Pro (ChatGPT)", durees: [4, 8, 12] },
   { id: "local", nom: "Animation locale (sans IA, gratuite)", durees: [3, 4, 5, 6, 8, 10] }
 ];
-/* Toute référence à Grok Imagine est refusée pour l'image et la vidéo. */
+/* Pas d'appel automatique (API) à Grok pour l'image et la vidéo : Grok Bot, puis Grok Imagine
+   quand Grok Bot n'a plus de crédit, passent uniquement par Claude in Chrome (abonnement de l'utilisateur). */
 const INTERDIT_MEDIA = /grok|imagine|x-ai|xai/i;
 
 const ETAPES = [

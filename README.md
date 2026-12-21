@@ -16,6 +16,13 @@ De l'idée à la vidéo montée, étape par étape, dans l'ordre :
 12. **Couverture** : 3 couvertures 3:4 demandées à ChatGPT Images.
 13. **Enregistrer** : choix du dossier, rendu final + couverture (+ .srt, + rushes).
 
+### Atelier Claude in Chrome (réglage par défaut)
+
+Les images (ChatGPT) et les vidéos (**Grok Bot**, puis Grok Imagine seulement quand Grok Bot n'a plus de crédit) sont créées par **Claude in Chrome**, avec les abonnements de l'utilisateur :
+1. À l'étape Production, autoriser le dossier **Téléchargements** (le site le surveille).
+2. Copier les **consignes pour Claude** et les coller à Claude in Chrome.
+3. Chaque fichier téléchargé est rangé tout seul, dans l'ordre, dans la bonne case (les fichiers `annie-…` sont ignorés). « ↻ Refaire » désigne l'élément que remplacera le prochain fichier.
+
 Toujours disponibles : **← Retour / Continuer →**, frise des étapes cliquable, **Nouvelle série**, **Mes séries**, et **sauvegarde automatique** (coupure, batterie vide, veille : on reprend où on en était).
 
 ## Lancer

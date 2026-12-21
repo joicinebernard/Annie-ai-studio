@@ -17,7 +17,7 @@ const URLS = new Map();     // clé fichier → URL objet
 function nouveauProjet(autorise = false) {
   return {
     id: uid(), creeLe: Date.now(), majLe: Date.now(), etape: 0, etapeMax: 0,
-    autorise, ia: { moteur: "claude", modeles: { claude: "", gpt: "", grok: "" }, image: "gpt-image-1", video: "sora-2", secondes: 8 },
+    autorise, ia: { moteur: "claude", modeles: { claude: "", gpt: "", grok: "" }, image: "chatgpt-chrome", video: "grok-chrome", secondes: 10 },
     source: { mode: "", lien: "", phrase: "", genres: [], analyse: null, fichierNom: "" },
     propositions: [], choix: -1,
     langue: "", style: "", format: "", duree: { brut: "", s: 0 }, resolution: "",
@@ -26,7 +26,7 @@ function nouveauProjet(autorise = false) {
     st: { actif: null, modele: "tiktok", source: "script", ...stModele("tiktok") },
     textes: [],
     titres: [], titre: "",
-    couvs: [], couvChoisie: -1,
+    couvs: [], couvChoisie: -1, couvFormat: "3:4",
     export: { fait: false, fichiers: [] }
   };
 }
@@ -223,7 +223,7 @@ const VUES = {
         <h2>1 · Le cerveau de l'écriture</h2>
         <p class="sous">Choisis l'IA qui écrit tes histoires et tes scénarios. Tu peux en changer à tout moment dans ⚙ Réglages.</p>
         <div class="moteurs">${Object.entries(MOTEURS_TEXTE).map(([k, m]) => `<button class="choix moteur ${S.ia.moteur === k ? "sel" : ""}" data-a="moteur" data-v="${k}"><b>${m.nom}</b><small>${m.sous}</small></button>`).join("")}</div>
-        <p class="petit">Images : ChatGPT Images · Vidéos : Sora 2 (ChatGPT) ou animation locale. <b>Grok sert uniquement au texte — jamais Grok Imagine.</b></p>
+        <p class="petit">Images : ChatGPT · Vidéos : <b>Grok Bot</b>, puis Grok Imagine seulement quand Grok Bot n'a plus de crédit. Claude les pilote dans ton Chrome avec tes abonnements (atelier Claude in Chrome). Sora reste disponible dans ⚙ Réglages.</p>
         <div class="ligne"><button class="btn ${co ? "ok" : ""}" data-a="connexion">${co ? "✓ Connecté aux IA" : "Se connecter aux IA (Puter)"}</button><span class="petit">Compte gratuit Puter : il donne accès à Claude, ChatGPT et Grok depuis l'application.</span></div>
       </div>
       <div class="carte pile">
@@ -353,6 +353,7 @@ const VUES = {
           ${sc.length ? `<button class="btn ok" data-a="tout-valider">✓ Tout valider</button>` : ""}
           ${pr.bible ? `<button class="btn fantome danger mini" data-a="reecrire">Réécrire le scénario</button>` : ""}
         </div>
+        ${vueAtelier()}
         <div class="journal" id="journal">${P.journal.map(l => `<div>${esc(l)}</div>`).join("") || "<div>Prête. Dès que tu lances, je te raconte ce que je fais ici.</div>"}</div>
       </div>
       ${pr.bible ? `<div class="carte"><span class="kicker">Synopsis · ${esc(langueCourante().nom)} · ${esc(styleCourant()?.nom || "")} · ${esc(S.format)}</span><h2 style="margin:6px 0">${esc(pr.bible.titre || histoire()?.titre || "")}</h2><p class="sous">${esc(pr.bible.synopsis || "")}</p></div>` : ""}
@@ -441,11 +442,15 @@ const VUES = {
   },
 
   couverture() {
-    return entete("Couverture", "Trois <span class='dore'>couvertures</span> en 3:4", "Créées avec ChatGPT Images, avec ton titre « " + esc(S.titre) + " ». Choisis ta préférée.") + `
+    const fc = formatCouv();
+    return entete("Couverture", "Trois <span class='dore'>couvertures</span>", "Créées avec ChatGPT, avec ton titre « " + esc(S.titre) + " ». Choisis d'abord le format, puis ta couverture préférée.") + `
+      <div class="carte pile" style="margin-bottom:18px"><h3>Format des couvertures et miniatures</h3>
+        <div class="chips">${FORMATS_COUV.map(f => `<button class="chip ${fc.id === f.id ? "sel" : ""}" data-a="couv-format" data-v="${f.id}">${f.nom} · ${f.usage}</button>`).join("")}</div>
+        ${imgChrome() ? vueAtelier() : ""}</div>
       <div class="grille g3" style="max-width:1100px">${[0, 1, 2].map(k => { const c = S.couvs[k] || {}; return `
         <div class="choix couv ${S.couvChoisie === k ? "sel" : ""}" ${c.img ? `data-a="couv" data-i="${k}"` : ""} role="button" tabindex="0">
-          <div class="vis">${c.img ? `<img src="${URLS.get(c.img)}" alt="Couverture ${k + 1}">` : c.etat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>ChatGPT dessine…</div>` : c.etat === "erreur" ? `<div class="attente">⚠ ${esc(c.err || "Erreur")}</div>` : `<div class="attente">En attente</div>`}</div>
-          <div class="corps"><b>Couverture ${k + 1}</b><span class="espace"></span><button class="btn mini" data-a="couv-refaire" data-i="${k}">↻ Refaire</button><label class="btn mini">Importer<input type="file" accept="image/*" hidden data-import="couv" data-i="${k}"></label></div>
+          <div class="vis" style="aspect-ratio:${fc.w}/${fc.h}">${c.img ? `<img src="${URLS.get(c.img)}" alt="Couverture ${k + 1}">` : c.etat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>ChatGPT dessine…</div>` : c.etat === "chrome" ? `<div class="attente">⏳ En attente de Claude in Chrome</div>` : c.etat === "erreur" ? `<div class="attente">⚠ ${esc(c.err || "Erreur")}</div>` : `<div class="attente">En attente</div>`}</div>
+          <div class="corps"><b>Couverture ${k + 1}</b>${imgChrome() ? `<button class="btn mini" data-a="copier-couv" data-i="${k}">📋 Prompt</button>` : ""}<span class="espace"></span><button class="btn mini" data-a="couv-refaire" data-i="${k}">↻ Refaire</button><label class="btn mini">Importer<input type="file" accept="image/*" hidden data-import="couv" data-i="${k}"></label></div>
         </div>`; }).join("")}</div>
       <div class="ligne" style="margin-top:16px"><button class="btn" data-a="couvs" ${P.enCours ? "disabled" : ""}>↻ Refaire les 3 couvertures</button></div>`;
   },
@@ -490,14 +495,15 @@ const VUES = {
 /* ---------- Morceaux de vues ---------- */
 function vuePerso(p, k) {
   return `<div class="choix perso" id="pe-${p.id}">
-    <div class="vis">${p.img ? `<img src="${URLS.get(p.img)}" alt="${esc(p.nom)}">` : p.etat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>Création…</div>` : p.etat === "erreur" ? `<div class="attente">⚠ ${esc(p.err || "")}</div>` : `<div class="attente">En attente</div>`}</div>
+    <div class="vis">${p.img ? `<img src="${URLS.get(p.img)}" alt="${esc(p.nom)}">` : p.etat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>Création…</div>` : p.etat === "chrome" ? `<div class="attente">⏳ En attente de Claude in Chrome<br><span class="petit">ChatGPT</span></div>` : p.etat === "erreur" ? `<div class="attente">⚠ ${esc(p.err || "")}</div>` : `<div class="attente">En attente</div>`}</div>
     <div class="corps"><h3>${esc(p.nom)}</h3><p>${esc(p.role ? p.role + " — " : "")}${esc(p.apparence || "")}</p>
-      <div class="outils"><button class="btn mini" data-a="perso-refaire" data-i="${k}">↻ Refaire</button><label class="btn mini">Importer<input type="file" accept="image/*" hidden data-import="perso" data-i="${k}"></label></div>
+      <div class="outils"><button class="btn mini" data-a="perso-refaire" data-i="${k}">↻ Refaire</button>${imgChrome() ? `<button class="btn mini" data-a="copier" data-t="perso" data-i="${k}">📋 Prompt</button>` : ""}${p.img ? `<button class="btn mini" data-a="telecharger" data-t="perso" data-i="${k}">⬇</button>` : ""}<label class="btn mini">Importer<input type="file" accept="image/*" hidden data-import="perso" data-i="${k}"></label></div>
       <details class="prompts"><summary>Modifier</summary><textarea data-champ="prod.persos.${k}.apparence">${esc(p.apparence || "")}</textarea><textarea data-champ="prod.persos.${k}.tenue" placeholder="Tenue">${esc(p.tenue || "")}</textarea><button class="btn mini" data-a="perso-refaire" data-i="${k}" style="margin-top:6px">Appliquer et refaire</button></details>
     </div></div>`;
 }
 function badge(etat, ok, nom) {
   if (ok) return `<span class="statut ok">${nom} ✓</span>`;
+  if (etat === "chrome") return `<span class="statut run">${nom} · Claude in Chrome</span>`;
   if (etat === "encours") return `<span class="statut run">${nom}…</span>`;
   if (etat === "erreur") return `<span class="statut err">${nom} ⚠</span>`;
   return `<span class="statut">${nom}</span>`;
@@ -518,15 +524,15 @@ function vueScene(s, k, f) {
     <div class="duo">
       <div>
         <div class="ecran" style="${taille}"><span class="etiq">Image de référence</span>
-          ${s.img ? `<img src="${URLS.get(s.img)}" alt="Image de référence scène ${k + 1}">` : s.imgEtat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>Image en création…</div>` : s.imgEtat === "erreur" ? `<div class="attente">⚠ ${esc(s.imgErr || "")}</div>` : `<div class="vide">En attente</div>`}
+          ${s.img ? `<img src="${URLS.get(s.img)}" alt="Image de référence scène ${k + 1}">` : s.imgEtat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>Image en création…</div>` : s.imgEtat === "chrome" ? `<div class="attente">⏳ En attente de Claude in Chrome<br><span class="petit">ChatGPT</span></div>` : s.imgEtat === "erreur" ? `<div class="attente">⚠ ${esc(s.imgErr || "")}</div>` : `<div class="vide">En attente</div>`}
         </div>
-        <div class="outils"><button class="btn mini" data-a="img-refaire" data-i="${k}">↻ Refaire l'image</button><label class="btn mini">Importer une image<input type="file" accept="image/*" hidden data-import="img" data-i="${k}"></label></div>
+        <div class="outils"><button class="btn mini" data-a="img-refaire" data-i="${k}">↻ Refaire l'image</button>${imgChrome() ? `<button class="btn mini" data-a="copier" data-t="img" data-i="${k}">📋 Prompt</button>` : ""}${s.img ? `<button class="btn mini" data-a="telecharger" data-t="img" data-i="${k}">⬇ Télécharger</button>` : ""}<label class="btn mini">Importer une image<input type="file" accept="image/*" hidden data-import="img" data-i="${k}"></label></div>
       </div>
       <div>
         <div class="ecran" style="${taille}"><span class="etiq">${s.local ? "Image animée" : "Vidéo"}</span>
-          ${media || (s.vidEtat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>Vidéo en création… (1 à 5 min)</div>` : s.vidEtat === "erreur" ? `<div class="attente">⚠ ${esc(s.vidErr || "")}<br><span class="petit">Essaie « Animer l'image » ou importe ta vidéo.</span></div>` : `<div class="vide">${s.img ? "Prête à être animée" : "Attend son image de référence"}</div>`)}
+          ${media || (s.vidEtat === "chrome" ? `<div class="attente">⏳ En attente de Claude in Chrome<br><span class="petit">Grok Bot, puis Grok Imagine si plus de crédit</span></div>` : s.vidEtat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>Vidéo en création… (1 à 5 min)</div>` : s.vidEtat === "erreur" ? `<div class="attente">⚠ ${esc(s.vidErr || "")}<br><span class="petit">Essaie « Animer l'image » ou importe ta vidéo.</span></div>` : `<div class="vide">${s.img ? "Prête à être animée" : "Attend son image de référence"}</div>`)}
         </div>
-        <div class="outils"><button class="btn mini" data-a="vid-refaire" data-i="${k}" ${s.img ? "" : "disabled"}>↻ Refaire la vidéo</button><button class="btn mini" data-a="vid-local" data-i="${k}" ${s.img ? "" : "disabled"}>✦ Animer l'image</button><label class="btn mini">Importer une vidéo<input type="file" accept="video/*" hidden data-import="vid" data-i="${k}"></label></div>
+        <div class="outils"><button class="btn mini" data-a="vid-refaire" data-i="${k}" ${s.img ? "" : "disabled"}>↻ Refaire la vidéo</button>${vidChrome() ? `<button class="btn mini" data-a="copier" data-t="vid" data-i="${k}">📋 Prompt</button>` : ""}<button class="btn mini" data-a="vid-local" data-i="${k}" ${s.img ? "" : "disabled"}>✦ Animer l'image</button><label class="btn mini">Importer une vidéo<input type="file" accept="video/*" hidden data-import="vid" data-i="${k}"></label></div>
       </div>
     </div>
     ${s.dialogue ? `<p class="dialogue"><b>${esc(locuteur)}</b> « ${esc(s.dialogue)} »</p>` : `<p class="dialogue"><b>Sans dialogue</b> ${esc(s.action || "")}</p>`}
@@ -746,12 +752,24 @@ function descPersos(ids) {
   const ps = S.prod.persos.filter(p => !ids || !ids.length || ids.includes(p.id) || ids.includes(p.nom));
   return ps.map(p => `${p.nom}: ${p.apparence}; wearing ${p.tenue}`).join(" | ");
 }
+function promptPerso(p) {
+  return `${styleCourant().prompt}. Character reference sheet of ${p.nom}, ${p.age || ""}: ${p.apparence}. Wearing ${p.tenue}. Full body standing pose and expressive face close-up, plain neutral background, consistent character design, cinematic lighting. Vertical image. No text, no watermark.`;
+}
+function promptImage(s) {
+  return `${styleCourant().prompt}. ${s.promptImage}. Characters (keep exactly the same look): ${descPersos(s.persos)}. Setting: ${s.decor}. ${orientation()} ${S.format} composition, cinematic framing. No text, no letters, no watermark, no subtitles.`;
+}
+function promptVideo(s) {
+  const l = langueCourante(), loc = S.prod.persos.find(p => p.id === s.locuteur);
+  const parole = s.dialogue ? `${loc ? loc.nom + " (" + (loc.voix || "natural voice") + ")" : "A narrator"} says in ${l.ia}, clearly and naturally: "${s.dialogue}"` : "No dialogue, only ambient sound.";
+  return `${s.promptVideo}. ${parole} Visual style: ${styleCourant().prompt}. Start exactly from the reference image and keep the characters identical: ${descPersos(s.persos)}. No subtitles, no on-screen text.`;
+}
 async function genPerso(p) {
+  if (imgChrome()) { p.etat = "chrome"; p.err = ""; journal(`${p.nom} : en attente de Claude in Chrome (ChatGPT).`); sauver(); await rendrePerso(p); return; }
   p.etat = "encours"; p.err = ""; await rendrePerso(p);
   journal(`Je crée le personnage ${p.nom}…`);
   try {
     const st = styleCourant();
-    const b = await IA.image(`${st.prompt}. Character reference sheet of ${p.nom}, ${p.age || ""}: ${p.apparence}. Wearing ${p.tenue}. Full body standing pose and expressive face close-up, plain neutral background, consistent character design, cinematic lighting. No text, no watermark.`, { modele: S.ia.image, orientation: "portrait" });
+    const b = await IA.image(promptPerso(p), { modele: S.ia.image, orientation: "portrait" });
     if (p.img) await Store.supprimerFichier(p.img);
     p.img = await poserFichier("perso", b); p.etat = "ok";
     journal(`${p.nom} est prêt(e).`);
@@ -759,13 +777,14 @@ async function genPerso(p) {
   sauver(); await rendrePerso(p); await rendrePhases();
 }
 async function genImage(s) {
+  if (imgChrome()) { s.imgEtat = "chrome"; s.imgErr = ""; journal(`Image scène ${s.n} : en attente de Claude in Chrome (ChatGPT).`); sauver(); await rendreScene(s); return; }
   s.imgEtat = "encours"; s.imgErr = ""; await rendreScene(s);
   journal(`J'imagine l'image de référence de la scène ${s.n}…`);
   try {
     const st = styleCourant();
     const refP = S.prod.persos.find(p => s.persos.includes(p.id) && p.img);
     const ref = refP ? await Store.fichier(refP.img) : null;
-    const b = await IA.image(`${st.prompt}. ${s.promptImage}. Characters (keep exactly the same look): ${descPersos(s.persos)}. Setting: ${s.decor}. ${orientation()} ${S.format} composition, cinematic framing. No text, no letters, no watermark, no subtitles.`, { modele: S.ia.image, orientation: orientation(), ref });
+    const b = await IA.image(promptImage(s), { modele: S.ia.image, orientation: orientation(), ref });
     if (s.img) await Store.supprimerFichier(s.img);
     s.img = await poserFichier("image", b); s.imgEtat = "ok"; s.valide = false;
     journal(`Image de la scène ${s.n} prête.`);
@@ -773,17 +792,16 @@ async function genImage(s) {
   sauver(); await rendreScene(s); await rendrePhases();
 }
 async function genVideo(s) {
+  if (vidChrome() && !s.vid) { s.vidEtat = "chrome"; s.vidErr = ""; sauver(); await rendreScene(s); await rendrePhases(); return; }
   if (!s.img) return;
   if (S.ia.video === "local") { s.local = true; s.vidEtat = "ok"; sauver(); await rendreScene(s); await rendrePhases(); return; }
+  if (vidChrome()) { s.vidEtat = "chrome"; s.vidErr = ""; journal(`Vidéo scène ${s.n} : en attente de Claude in Chrome (Grok Bot).`); sauver(); await rendreScene(s); await rendrePhases(); return; }
   s.vidEtat = "encours"; s.vidErr = ""; await rendreScene(s);
   journal(`Je tourne la vidéo de la scène ${s.n} (Sora)…`);
   try {
-    const l = langueCourante(), st = styleCourant();
-    const loc = S.prod.persos.find(p => p.id === s.locuteur);
-    const parole = s.dialogue ? `${loc ? loc.nom + " (" + (loc.voix || "natural voice") + ")" : "A narrator"} says in ${l.ia}, clearly and naturally: "${s.dialogue}"` : "No dialogue, only ambient sound.";
     const [w, h] = tailleVideo().split("x").map(Number);
     const ref = await Media.ajuster(await Store.fichier(s.img), w, h);
-    const r = await IA.video(`${s.promptVideo}. ${parole} Visual style: ${st.prompt}. Start exactly from the reference image and keep the characters identical: ${descPersos(s.persos)}. No subtitles, no on-screen text.`, { modele: S.ia.video, secondes: S.ia.secondes, taille: tailleVideo(), ref });
+    const r = await IA.video(promptVideo(s), { modele: S.ia.video, secondes: S.ia.secondes, taille: tailleVideo(), ref });
     if (s.vid) await Store.supprimerFichier(s.vid);
     s.vid = await poserFichier("video", r.blob); s.local = false; s.vidEtat = "ok"; s.valide = false; s.mt = null; s.transcription = "";
     journal(`Vidéo de la scène ${s.n} prête (${r.mode}).`);
@@ -809,8 +827,11 @@ async function pilote() {
     await groupe(S.prod.scenes.filter(s => !s.img), 2, genImage);
     if (P.pause) return;
     journal("Je passe aux vidéos des scènes…");
-    await groupe(S.prod.scenes.filter(s => s.img && !s.vid && !s.local), 2, genVideo);
-    if (!P.pause) {
+    await groupe(S.prod.scenes.filter(s => !s.vid && !s.local && (vidChrome() ? s.vidEtat !== "chrome" : s.img)), 2, genVideo);
+    if (!P.pause && (imgChrome() || vidChrome()) && aFaireChrome().length) {
+      journal(`${aFaireChrome().length} élément(s) attendent Claude in Chrome. Copie les consignes et colle-les à Claude dans Chrome.`);
+      toast("Scénario prêt. À Claude in Chrome de jouer : copie les consignes de l'atelier.", "ok", 7000);
+    } else if (!P.pause) {
       const err = S.prod.scenes.filter(s => !s.img || !(s.vid || s.local)).length;
       journal(err ? `Terminé avec ${err} scène(s) à reprendre (bouton ↻ ou « Animer l'image »).` : "Tout est généré ! Vérifie chaque scène et valide-la.");
       toast(err ? "Production terminée : quelques scènes sont à reprendre." : "Production terminée : à toi de vérifier et valider !", err ? "" : "ok");
@@ -989,17 +1010,23 @@ Format : {"titres": [{"titre": "...", "accroche": "pourquoi ce titre marche, en 
   } catch (e) { toast(e.message, "err"); }
   finally { P.enCours = false; await rendre(); }
 }
+function formatCouv() { return FORMATS_COUV.find(f => f.id === S.couvFormat) || FORMATS_COUV[0]; }
+function tailleCouv() { const f = formatCouv(), L = 1536; return f.w >= f.h ? { w: L, h: Math.round(L * f.h / f.w) } : { w: Math.round(L * f.w / f.h), h: L }; }
+const VARIANTES_COUV = ["a dramatic close-up portrait of the main character, intense emotion", "a wide cinematic scene with the main characters together in the key location", "a bold symbolic minimalist composition hinting at the mystery of the story"];
+function promptCouv(k) {
+  const f = formatCouv();
+  return `${f.id} ${f.w > f.h ? "horizontal thumbnail" : f.w === f.h ? "square" : "vertical"} cover art / key art for a video series. The title "${S.titre}" is written in large, elegant, perfectly spelled typography, fully inside the central area with generous margins. ${styleCourant().prompt}. ${VARIANTES_COUV[k]}. Characters: ${descPersos()}. Story: ${S.prod.bible?.synopsis || histoire()?.resume || ""}. Premium streaming platform quality, striking colors, strong contrast. Only the title as text, no other words.`;
+}
 async function genCouverture(k) {
+  if (imgChrome()) { S.couvs[k] = { ...(S.couvs[k] || {}), etat: "chrome", err: "" }; sauver(); if (ETAPES[S.etape].id === "couverture") await rendre(); return; }
   S.couvs[k] = { ...(S.couvs[k] || {}), etat: "encours", err: "" };
   if (ETAPES[S.etape].id === "couverture") await rendre();
-  const variantes = ["a dramatic close-up portrait of the main character, intense emotion", "a wide cinematic scene with the main characters together in the key location", "a bold symbolic minimalist composition hinting at the mystery of the story"];
   try {
-    const st = styleCourant();
-    const prompt = `Vertical 3:4 cover art / key art poster for a video series. The title "${S.titre}" is written in large, elegant, perfectly spelled typography, fully inside the central area with generous margins. ${st.prompt}. ${variantes[k]}. Characters: ${descPersos()}. Story: ${S.prod.bible?.synopsis || histoire()?.resume || ""}. Premium streaming platform quality, striking colors, strong contrast. Only the title as text, no other words.`;
+    const prompt = promptCouv(k), f = formatCouv(), o = f.w > f.h ? "paysage" : f.w === f.h ? "carre" : "portrait";
     let b;
-    try { b = await IA.image(prompt, { modele: "gpt-image-1", orientation: "portrait" }); }
-    catch (e) { if (S.ia.image === "gpt-image-1") throw e; b = await IA.image(prompt, { modele: S.ia.image, orientation: "portrait" }); }
-    const c = await Media.ajuster(b, 1152, 1536);
+    try { b = await IA.image(prompt, { modele: "gpt-image-1", orientation: o }); }
+    catch (e) { if (S.ia.image === "gpt-image-1") throw e; b = await IA.image(prompt, { modele: S.ia.image, orientation: o }); }
+    const t = tailleCouv(); const c = await Media.ajuster(b, t.w, t.h);
     if (S.couvs[k].img) await Store.supprimerFichier(S.couvs[k].img);
     S.couvs[k] = { img: await poserFichier("couverture", c), etat: "ok" };
   } catch (e) { S.couvs[k] = { ...S.couvs[k], etat: "erreur", err: e.message }; }
@@ -1007,7 +1034,7 @@ async function genCouverture(k) {
   if (ETAPES[S.etape].id === "couverture") await rendre();
 }
 async function genererCouvertures() {
-  if (!IA.connecte()) { try { await IA.connecter(); } catch (e) { toast(e.message, "err"); return; } }
+  if (!imgChrome() && !IA.connecte()) { try { await IA.connecter(); } catch (e) { toast(e.message, "err"); return; } }
   P.enCours = true;
   S.couvs = [0, 1, 2].map(k => S.couvs[k] || {}); S.couvChoisie = -1;
   await Promise.all([0, 1, 2].map(genCouverture));
@@ -1110,8 +1137,155 @@ function ouvrirReglages() {
       <select data-champ="ia.video" data-rendre-reglages>${MODELES_VIDEO.map(m => `<option value="${m.id}" ${ia.video === m.id ? "selected" : ""}>${m.nom}</option>`).join("")}</select>
       <label class="ch">Durée d'une scène
         <select data-champ="ia.secondes" data-nombre>${(MODELES_VIDEO.find(m => m.id === ia.video)?.durees || [8]).map(d => `<option value="${d}" ${ia.secondes === d ? "selected" : ""}>${d} secondes</option>`).join("")}</select></label>
-      <p class="petit">🚫 Grok Imagine n'est jamais utilisé : Grok ne sert qu'à l'écriture. Les couvertures sont toujours demandées à ChatGPT Images.</p>
+      <p class="petit">« via Claude in Chrome » : Claude utilise ChatGPT et Grok Bot dans ton Chrome, avec tes abonnements, et le site récupère seul chaque fichier dans ton dossier surveillé. Grok Imagine n'est utilisé que si Grok Bot n'a plus de crédit.</p>
     </div>`);
+}
+
+
+/* ======================================================================
+   ATELIER CLAUDE IN CHROME : dossier surveillé + consignes
+   Claude utilise ChatGPT et Grok Bot dans le Chrome de l'utilisateur ; chaque fichier
+   qu'il télécharge dans le dossier surveillé est rangé ici tout seul, dans l'ordre.
+   ====================================================================== */
+const imgChrome = () => !!MODELES_IMAGE.find(m => m.id === S.ia.image)?.chrome;
+const vidChrome = () => !!MODELES_VIDEO.find(m => m.id === S.ia.video)?.chrome;
+const W = { dir: null, actif: false, vus: new Set(), tailles: new Map(), minuteur: null, nb: 0, tour: false, cibles: [] };
+
+function formatGrok() { const f = formatCourant(); return f.w > f.h ? "16:9" : f.w === f.h ? "1:1" : "9:16"; }
+function aFaireChrome() {
+  const l = [];
+  if (ETAPES[S.etape].id === "couverture") {
+    if (imgChrome()) [0, 1, 2].forEach(k => { if (!S.couvs[k]?.img) l.push({ type: "couv", k, titre: "Couverture " + (k + 1), outil: "ChatGPT", prompt: promptCouv(k) }); });
+    return l;
+  }
+  if (imgChrome()) {
+    S.prod.persos.forEach((p, k) => { if (!p.img) l.push({ type: "perso", k, titre: "Personnage " + p.nom, outil: "ChatGPT", prompt: promptPerso(p) }); });
+    S.prod.scenes.forEach((s, k) => { if (!s.img) l.push({ type: "img", k, titre: `Image de référence, scène ${k + 1}`, outil: "ChatGPT", prompt: promptImage(s), joindre: S.prod.persos.filter(p => s.persos.includes(p.id)).map(p => `annie-perso-${nomFichier(p.nom)}.png`) }); });
+  }
+  if (vidChrome()) S.prod.scenes.forEach((s, k) => { if (!s.vid && !s.local) l.push({ type: "vid", k, titre: `Vidéo, scène ${k + 1}`, outil: "Grok Bot", prompt: promptVideo(s), joindre: [`annie-scene-${String(k + 1).padStart(2, "0")}-reference.png`] }); });
+  return l;
+}
+function nomAnnie(t, k, b) {
+  const ext = (b.type || "").includes("jpeg") ? "jpg" : (b.type || "").includes("webp") ? "webp" : "png";
+  return t === "perso" ? `annie-perso-${nomFichier(S.prod.persos[k].nom)}.${ext}` : `annie-scene-${String(k + 1).padStart(2, "0")}-reference.${ext}`;
+}
+function consignesClaude() {
+  const items = aFaireChrome();
+  const regles = `ATELIER ANNIE STUDIO — consignes pour Claude in Chrome
+Tu prends la main à ma place. Mon site Annie Studio est ouvert dans un onglet de Chrome. La surveillance de mon dossier « ${W.dir?.name || "Téléchargements"} » est active : le site récupère seul chaque fichier que tu télécharges. Ne clique JAMAIS sur ses boutons « Importer ».
+
+RÈGLES
+- Traite les éléments DANS L'ORDRE de la liste, un seul à la fois. Un seul téléchargement par élément, puis regarde l'onglet Annie Studio : attends que l'élément affiche ✓ avant de passer au suivant.
+- Pendant le travail, ne télécharge rien d'autre (ni seconde version, ni autre fichier).
+- Pour joindre une image, clique sur son bouton « ⬇ » ou « ⬇ Télécharger » dans Annie Studio : ces fichiers commencent par « annie- » et la surveillance les ignore. Fais-le juste avant d'en avoir besoin (les images des personnages n'existent qu'une fois leur étape terminée).
+- Ne paie rien, ne change aucun réglage de compte, n'accepte aucune nouvelle condition : si une page le demande, arrête-toi et préviens-moi.
+- Si un résultat est raté (mauvais personnage, texte à l'image, coupure), refais-le AVANT de le télécharger.
+
+IMAGES — ChatGPT (chatgpt.com) : une nouvelle conversation par image. Joins les images indiquées, colle le prompt TEL QUEL, attends l'image, vérifie-la, télécharge-la.
+VIDÉOS — Grok (grok.com) : utilise d'abord Grok Bot. Seulement si Grok Bot n'a plus de crédit, passe sur Grok Imagine. Joins l'image de référence de la scène, colle le prompt TEL QUEL. Clip de ${S.ia.secondes || 10} secondes, format ${formatGrok()}, 1080p, avec le son et les voix (dialogue en ${langueCourante().nom.toLowerCase()}, lèvres synchronisées). Télécharge le clip.
+
+ÉLÉMENTS À FAIRE (${items.length})`;
+  const liste = items.map((it, i) => `\n\n${i + 1}. ${it.titre} — ${it.outil}${it.joindre?.length ? "\nÀ joindre : " + it.joindre.join(", ") : ""}\nPrompt :\n${it.prompt}`).join("");
+  return regles + (items.length ? liste : "\n\nRien à faire pour l'instant.") + "\n\nQuand tout est fait, dis-moi « Atelier terminé ».";
+}
+async function copier(texte, msg) {
+  try { await navigator.clipboard.writeText(texte); toast(msg, "ok"); }
+  catch (e) {
+    fenetre(`<div class="tiroir-tete"><h2>À copier</h2><button class="btn rond" data-a="fermer" aria-label="Fermer">✕</button></div><p class="petit">Sélectionne tout le texte (Ctrl + A) puis copie-le (Ctrl + C).</p><textarea readonly style="min-height:50vh;margin-top:10px">${esc(texte)}</textarea>`);
+  }
+}
+function vueAtelier() {
+  if (!imgChrome() && !vidChrome()) return "";
+  const n = aFaireChrome().length, ok = "showDirectoryPicker" in window;
+  return `<div class="carte pile" id="atelier" style="background:var(--creux)">
+    <div class="ligne"><h3>Atelier Claude in Chrome</h3><span class="espace"></span>${W.actif ? `<span class="statut ok">👁 Surveillance active · ${esc(W.dir?.name || "")} · ${W.nb} reçu(s)</span>` : `<span class="statut">Surveillance arrêtée</span>`}</div>
+    <p class="petit">Claude utilise ChatGPT et <b>Grok Bot</b> (puis Grok Imagine s'il n'y a plus de crédit) dans ton Chrome, avec tes abonnements. Chaque fichier qu'il télécharge arrive tout seul dans la bonne case.</p>
+    <p class="petit"><b>1.</b> Autorise ton dossier Téléchargements · <b>2.</b> Copie les consignes et colle-les à Claude in Chrome · <b>3.</b> Laisse faire, puis vérifie et valide chaque scène.</p>
+    ${ok ? `<div class="ligne">${W.actif ? `<button class="btn" data-a="atelier-arreter">Arrêter la surveillance</button>` : W.dir ? `<button class="btn lumiere" data-a="atelier-reactiver">👁 Réactiver la surveillance</button><button class="btn mini fantome" data-a="atelier-dossier">Autre dossier</button>` : `<button class="btn lumiere" data-a="atelier-dossier">📁 Autoriser le dossier Téléchargements</button>`}
+      <button class="btn ${W.actif ? "lumiere" : ""}" data-a="atelier-consignes" ${n ? "" : "disabled"}>📋 Copier les consignes pour Claude (${n})</button></div>`
+    : `<p class="petit">⚠ La surveillance d'un dossier demande Chrome ou Edge sur ordinateur.</p>`}
+  </div>`;
+}
+function majAtelier() { const a = $("#atelier"); if (a) a.outerHTML = vueAtelier(); }
+
+async function surveillerChoisir() {
+  if (!("showDirectoryPicker" in window)) { toast("Il faut Chrome ou Edge sur ordinateur pour surveiller un dossier.", "err"); return; }
+  try { W.dir = await window.showDirectoryPicker({ id: "annie-surveille", mode: "read", startIn: "downloads" }); }
+  catch (e) { if (e.name !== "AbortError") toast("Dossier refusé : " + e.message, "err"); return; }
+  try { await Store.metaEcrire("surveille", W.dir); } catch (e) { /* on le redemandera */ }
+  await surveillerDemarrer();
+}
+async function surveillerReactiver() {
+  if (!W.dir) W.dir = await Store.metaLire("surveille").catch(() => null);
+  if (!W.dir) return surveillerChoisir();
+  try { if ((await W.dir.requestPermission({ mode: "read" })) !== "granted") { toast("Autorisation refusée.", "err"); return; } }
+  catch (e) { return surveillerChoisir(); }
+  await surveillerDemarrer();
+}
+async function surveillerDemarrer() {
+  W.vus.clear(); W.tailles.clear();
+  try { for await (const [nom, h] of W.dir.entries()) if (h.kind === "file") { const f = await h.getFile(); W.vus.add(nom + "|" + f.lastModified + "|" + f.size); } }
+  catch (e) { toast("Lecture du dossier impossible : " + e.message, "err"); return; }
+  W.actif = true; clearInterval(W.minuteur); W.minuteur = setInterval(surveillerTour, 2500);
+  journal(`👁 Je surveille « ${W.dir.name} » : chaque image ou clip téléchargé sera rangé tout seul.`);
+  toast(`Surveillance active sur « ${W.dir.name} ». Copie maintenant les consignes pour Claude.`, "ok", 6000);
+  majAtelier();
+}
+function surveillerArreter() { W.actif = false; clearInterval(W.minuteur); journal("Surveillance arrêtée."); majAtelier(); }
+async function surveillerTour() {
+  if (W.tour || !W.dir || !W.actif) return;
+  W.tour = true;
+  try {
+    const nouveaux = [];
+    for await (const [nom, h] of W.dir.entries()) {
+      if (h.kind !== "file" || /^annie-/i.test(nom) || !/\.(png|jpe?g|webp|mp4|webm|mov)$/i.test(nom)) continue;
+      const f = await h.getFile();
+      if (!f.size) continue;
+      const cle = nom + "|" + f.lastModified + "|" + f.size;
+      if (W.vus.has(cle)) continue;
+      const base = nom + "|" + f.lastModified;
+      if (W.tailles.get(base) !== f.size) { W.tailles.set(base, f.size); continue; }   // attend que le téléchargement soit fini
+      W.vus.add(cle); nouveaux.push(f);
+    }
+    nouveaux.sort((a, b) => a.lastModified - b.lastModified);
+    for (const f of nouveaux) await placerFichier(f);
+  } catch (e) {
+    if (e.name === "NotAllowedError" || e.name === "NotFoundError") { surveillerArreter(); toast("Chrome a retiré l'accès au dossier : clique sur « Réactiver la surveillance ».", "err", 8000); }
+  } finally { W.tour = false; }
+}
+function cibleSuivante(video) {
+  const i = W.cibles.findIndex(c => (c.type === "vid") === video);
+  if (i >= 0) return W.cibles.splice(i, 1)[0];
+  if (video) { const k = S.prod.scenes.findIndex(s => !s.vid && !s.local); return k >= 0 ? { type: "vid", k } : null; }
+  if (ETAPES[S.etape].id === "couverture") { const k = [0, 1, 2].find(i => !S.couvs[i]?.img); return k !== undefined ? { type: "couv", k } : null; }
+  let k = S.prod.persos.findIndex(p => !p.img); if (k >= 0) return { type: "perso", k };
+  k = S.prod.scenes.findIndex(s => !s.img); if (k >= 0) return { type: "img", k };
+  return null;
+}
+async function placerFichier(f) {
+  const video = (f.type || "").startsWith("video") || /\.(mp4|webm|mov)$/i.test(f.name);
+  const c = cibleSuivante(video);
+  if (!c) { journal(`Fichier ignoré (rien n'attend ${video ? "de vidéo" : "d'image"}) : ${f.name}`); return; }
+  const nom = c.type === "perso" ? "Personnage " + S.prod.persos[c.k].nom : c.type === "img" ? `Image scène ${c.k + 1}` : c.type === "vid" ? `Vidéo scène ${c.k + 1}` : `Couverture ${c.k + 1}`;
+  try {
+    await importerFichier(c.type, c.k, f);
+    W.nb++;
+    journal(`📥 ${f.name} → ${nom} ✓`);
+    toast(`📥 ${nom} reçu(e) ✓`, "ok");
+    majAtelier();
+    if (!aFaireChrome().length) { journal("Atelier : tout est arrivé ✓ Vérifie et valide."); toast("Tout est arrivé ! Vérifie chaque élément puis valide.", "ok", 7000); }
+  } catch (e) { journal(`⚠ ${f.name} : ${e.message}`); }
+}
+async function refaireChrome(type, k) {
+  W.cibles = W.cibles.filter(c => !(c.type === type && c.k === k));
+  W.cibles.unshift({ type, k });
+  if (type === "perso") { S.prod.persos[k].etat = "chrome"; await rendrePerso(S.prod.persos[k]); }
+  if (type === "img") { S.prod.scenes[k].imgEtat = "chrome"; S.prod.scenes[k].valide = false; await rendreScene(S.prod.scenes[k]); }
+  if (type === "vid") { S.prod.scenes[k].vidEtat = "chrome"; S.prod.scenes[k].valide = false; await rendreScene(S.prod.scenes[k]); }
+  sauver();
+  const p = type === "perso" ? promptPerso(S.prod.persos[k]) : type === "img" ? promptImage(S.prod.scenes[k]) : promptVideo(S.prod.scenes[k]);
+  const quoi = type === "perso" ? "le personnage " + S.prod.persos[k].nom : type === "img" ? `l'image de la scène ${k + 1}` : `la vidéo de la scène ${k + 1}`;
+  await copier(`Refais ${quoi} avec ${type === "vid" ? "Grok Bot (ou Grok Imagine s'il n'y a plus de crédit)" : "ChatGPT"}, puis télécharge le résultat : Annie Studio le remplacera tout seul. Prompt :\n${p}`, "Demande copiée : colle-la à Claude in Chrome. Le prochain fichier téléchargé remplacera cet élément.");
 }
 
 /* ======================================================================
@@ -1144,9 +1318,9 @@ const A = {
   },
   "tout-valider": async () => { let n = 0; S.prod.scenes.forEach(s => { if (s.img && (s.vid || s.local)) { s.valide = true; n++; } }); sauver(); await rendre(); toast(n + " scène(s) validée(s)."); },
   valider: async el => { const s = S.prod.scenes[+el.dataset.i]; s.valide = !s.valide; sauver(); await rendreScene(s); },
-  "perso-refaire": async el => { if (!IA.connecte()) await IA.connecter(); const p = S.prod.persos[+el.dataset.i]; await genPerso(p); toast("Pense à refaire les images des scènes où " + p.nom + " apparaît, si son look a changé."); },
-  "img-refaire": async el => { if (!IA.connecte()) await IA.connecter(); genImage(S.prod.scenes[+el.dataset.i]); },
-  "vid-refaire": async el => { if (!IA.connecte()) await IA.connecter(); const s = S.prod.scenes[+el.dataset.i]; if (S.ia.video === "local") { toast("Le modèle vidéo est « Animation locale ». Choisis Sora dans ⚙ Réglages pour une vraie vidéo IA."); } genVideo(s); },
+  "perso-refaire": async el => { if (imgChrome()) return refaireChrome("perso", +el.dataset.i); if (!IA.connecte()) await IA.connecter(); const p = S.prod.persos[+el.dataset.i]; await genPerso(p); toast("Pense à refaire les images des scènes où " + p.nom + " apparaît, si son look a changé."); },
+  "img-refaire": async el => { if (imgChrome()) return refaireChrome("img", +el.dataset.i); if (!IA.connecte()) await IA.connecter(); genImage(S.prod.scenes[+el.dataset.i]); },
+  "vid-refaire": async el => { if (vidChrome()) return refaireChrome("vid", +el.dataset.i); if (!IA.connecte()) await IA.connecter(); const s = S.prod.scenes[+el.dataset.i]; if (S.ia.video === "local") { toast("Le modèle vidéo est « Animation locale ». Choisis Sora dans ⚙ Réglages pour une vraie vidéo IA."); } genVideo(s); },
   "vid-local": async el => { const s = S.prod.scenes[+el.dataset.i]; s.local = true; s.vidEtat = "ok"; s.valide = false; s.mt = null; sauver(); await rendreScene(s); await rendrePhases(); },
   consigne: el => appliquerConsigne(+el.dataset.i, el.dataset.cible),
   lecture: async () => {
@@ -1173,6 +1347,14 @@ const A = {
   titre: el => { S.titre = el.dataset.v; const c = $("#titre-perso"); if (c) c.value = ""; sauver(); $$(".titre-c").forEach(b => b.classList.toggle("sel", b.dataset.v === S.titre)); majPied(); $("#projet-nom").textContent = S.titre; },
   titres: () => genererTitres(),
   couv: el => { S.couvChoisie = +el.dataset.i; sauver(); $$(".couv").forEach((b, k) => b.classList.toggle("sel", k === S.couvChoisie)); majPied(); },
+  "couv-format": async el => { S.couvFormat = el.dataset.v; sauver(); await rendre(); },
+  "copier-couv": el => copier(promptCouv(+el.dataset.i), "Prompt de la couverture copié."),
+  copier: el => { const k = +el.dataset.i, t = el.dataset.t; copier(t === "perso" ? promptPerso(S.prod.persos[k]) : t === "img" ? promptImage(S.prod.scenes[k]) : promptVideo(S.prod.scenes[k]), "Prompt copié."); },
+  telecharger: async el => { const k = +el.dataset.i, t = el.dataset.t; const cle = t === "perso" ? S.prod.persos[k].img : S.prod.scenes[k].img; const b = await Store.fichier(cle); if (b) await ecrire(null, nomAnnie(t, k, b), b); },
+  "atelier-dossier": () => surveillerChoisir(),
+  "atelier-reactiver": () => surveillerReactiver(),
+  "atelier-arreter": () => surveillerArreter(),
+  "atelier-consignes": () => copier(consignesClaude(), "Consignes copiées : colle-les à Claude in Chrome."),
   "couv-refaire": async el => { if (!IA.connecte()) await IA.connecter(); genCouverture(+el.dataset.i); },
   couvs: () => genererCouvertures(),
   dossier: () => choisirDossier(),
@@ -1250,14 +1432,17 @@ document.addEventListener("change", async e => {
   const type = el.dataset.import;
   try {
     if (type === "source") { P.fichierSource = f; S.source.fichierNom = f.name; S.source.analyse = null; sauver(); await rendre(); return; }
-    if (type === "perso") { const p = S.prod.persos[k]; if (p.img) await Store.supprimerFichier(p.img); p.img = await poserFichier("perso", f); p.etat = "ok"; sauver(); await rendrePerso(p); }
-    if (type === "img") { const s = S.prod.scenes[k]; if (s.img) await Store.supprimerFichier(s.img); s.img = await poserFichier("image", f); s.imgEtat = "ok"; s.valide = false; if (s.local) s.mt = null; sauver(); await rendreScene(s); }
-    if (type === "vid") { const s = S.prod.scenes[k]; if (s.vid) await Store.supprimerFichier(s.vid); s.vid = await poserFichier("video", f); s.local = false; s.vidEtat = "ok"; s.valide = false; s.mt = null; s.transcription = ""; sauver(); await rendreScene(s); }
-    if (type === "couv") { const c = await Media.ajuster(f, 1152, 1536); S.couvs[k] = { img: await poserFichier("couverture", c), etat: "ok" }; S.couvChoisie = k; sauver(); await rendre(); }
-    await rendrePhases();
+    await importerFichier(type, k, f);
     toast("Fichier importé ✓", "ok");
   } catch (er) { toast("Import impossible : " + er.message, "err"); }
 });
+async function importerFichier(type, k, f) {
+  if (type === "perso") { const p = S.prod.persos[k]; if (p.img) await Store.supprimerFichier(p.img); p.img = await poserFichier("perso", f); p.etat = "ok"; sauver(); await rendrePerso(p); }
+  if (type === "img") { const s = S.prod.scenes[k]; if (s.img) await Store.supprimerFichier(s.img); s.img = await poserFichier("image", f); s.imgEtat = "ok"; s.valide = false; if (s.local) s.mt = null; sauver(); await rendreScene(s); }
+  if (type === "vid") { const s = S.prod.scenes[k]; if (s.vid) await Store.supprimerFichier(s.vid); s.vid = await poserFichier("video", f); s.local = false; s.vidEtat = "ok"; s.valide = false; s.mt = null; s.transcription = ""; sauver(); await rendreScene(s); }
+  if (type === "couv") { const t = tailleCouv(); const c = await Media.ajuster(f, t.w, t.h); if (S.couvs[k]?.img) await Store.supprimerFichier(S.couvs[k].img); S.couvs[k] = { img: await poserFichier("couverture", c), etat: "ok" }; if (S.couvChoisie < 0) S.couvChoisie = k; sauver(); if (ETAPES[S.etape].id === "couverture") await rendre(); }
+  await rendrePhases();
+}
 document.addEventListener("dragover", e => { const d = e.target.closest(".depot"); if (d) { e.preventDefault(); d.classList.add("survol"); } });
 document.addEventListener("dragleave", e => { e.target.closest?.(".depot")?.classList.remove("survol"); });
 document.addEventListener("drop", async e => {
