@@ -1,0 +1,1303 @@
+/* Annie Studio — application : parcours en 13 étapes, production automatique, montage, export. */
+"use strict";
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+const fmt = s => { s = Math.max(0, s || 0); const m = Math.floor(s / 60), r = Math.floor(s % 60); return m + ":" + String(r).padStart(2, "0"); };
+const fmtLong = s => { s = Math.round(s); if (s < 60) return s + " s"; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60; return (h ? h + " h " : "") + (m ? m + " min " : "") + (r ? r + " s" : ""); };
+const pause = ms => new Promise(r => setTimeout(r, ms));
+
+let S = null;               // projet courant (sauvegardé)
+const P = { enCours: false, pause: false, journal: [], fichierSource: null, dossier: null, rendu: null, lecteur: null, T: 0, apercus: new Map(), lecture: false };
+const URLS = new Map();     // clé fichier → URL objet
+
+/* ---------- Projet ---------- */
+function nouveauProjet(autorise = false) {
+  return {
+    id: uid(), creeLe: Date.now(), majLe: Date.now(), etape: 0, etapeMax: 0,
+    autorise, ia: { moteur: "claude", modeles: { claude: "", gpt: "", grok: "" }, image: "gpt-image-1", video: "sora-2", secondes: 8 },
+    source: { mode: "", lien: "", phrase: "", genres: [], analyse: null, fichierNom: "" },
+    propositions: [], choix: -1,
+    langue: "", style: "", format: "", duree: { brut: "", s: 0 }, resolution: "",
+    prod: { lance: false, bible: null, persos: [], scenes: [] },
+    montage: { couper: true, sensibilite: 0.5, pauseMax: 1.0, dureeTrans: 0.5 },
+    st: { actif: null, modele: "tiktok", source: "script", ...stModele("tiktok") },
+    textes: [],
+    titres: [], titre: "",
+    couvs: [], couvChoisie: -1,
+    export: { fait: false, fichiers: [] }
+  };
+}
+function stModele(id) { const m = SOUS_TITRES.find(x => x.id === id) || SOUS_TITRES[0]; const { nom, ...r } = m; return r; }
+
+let minuteur = null;
+function sauver(tout = false) {
+  if (!S) return;
+  $("#sauve").classList.add("encours"); $("#sauve span").textContent = "Sauvegarde…";
+  clearTimeout(minuteur);
+  const go = async () => {
+    try {
+      await Store.sauverProjet(S);
+      $("#sauve").classList.remove("encours");
+      $("#sauve span").textContent = "Sauvegardé " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    } catch (e) { $("#sauve span").textContent = "Sauvegarde impossible"; }
+  };
+  if (tout) go(); else minuteur = setTimeout(go, 350);
+}
+window.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") sauver(true); });
+window.addEventListener("pagehide", () => sauver(true));
+window.addEventListener("beforeunload", e => { sauver(true); if (P.enCours || P.rendu) { e.preventDefault(); e.returnValue = ""; } });
+
+function chemin(obj, p) { return p.split(".").reduce((o, k) => (o == null ? o : o[k]), obj); }
+function poser(p, v) { const ks = p.split("."); const last = ks.pop(); const o = ks.reduce((a, k) => a[k], S); o[last] = v; }
+
+async function url(cle) {
+  if (!cle) return "";
+  if (URLS.has(cle)) return URLS.get(cle);
+  const u = await Store.url(cle);
+  if (u) URLS.set(cle, u);
+  return u;
+}
+async function precharger() {
+  const cles = [];
+  S.prod.persos.forEach(p => p.img && cles.push(p.img));
+  S.prod.scenes.forEach(s => { s.img && cles.push(s.img); s.vid && cles.push(s.vid); });
+  S.couvs.forEach(c => c.img && cles.push(c.img));
+  if (S.export.video) cles.push(S.export.video);
+  await Promise.all(cles.map(url));
+}
+async function poserFichier(nom, blob) {
+  const cle = S.id + ":" + nom + ":" + uid();
+  await Store.mettreFichier(cle, blob);
+  URLS.set(cle, URL.createObjectURL(blob));
+  return cle;
+}
+
+/* ---------- Toasts, fenêtres ---------- */
+function toast(msg, type = "", ms = 4200) {
+  const t = document.createElement("div");
+  t.className = "toast " + type; t.textContent = msg;
+  $("#toasts").append(t);
+  setTimeout(() => t.remove(), ms);
+}
+function fenetre(html, { tiroir = false } = {}) {
+  fermer();
+  $("#calques").innerHTML = `<div class="voile" data-a="fermer"></div><div class="${tiroir ? "tiroir" : "fenetre"}" role="dialog" aria-modal="true">${html}</div>`;
+}
+function fermer() { $("#calques").innerHTML = ""; }
+function confirmer(titre, texte, ok = "Confirmer") {
+  return new Promise(res => {
+    fenetre(`<h2>${esc(titre)}</h2><p class="sous" style="margin:12px 0 22px">${texte}</p><div class="ligne" style="justify-content:flex-end"><button class="btn" id="c-non">Annuler</button><button class="btn lumiere" id="c-oui">${esc(ok)}</button></div>`);
+    $("#c-non").onclick = () => { fermer(); res(false); };
+    $("#c-oui").onclick = () => { fermer(); res(true); };
+  });
+}
+
+/* ---------- Infos dérivées ---------- */
+const styleCourant = () => STYLES.find(s => s.id === S.style);
+const langueCourante = () => LANGUES.find(l => l.id === S.langue) || LANGUES[0];
+const formatCourant = () => FORMATS.find(f => f.id === S.format) || FORMATS[0];
+const resCourante = () => RESOLUTIONS.find(r => r.id === S.resolution) || RESOLUTIONS[1];
+const histoire = () => S.propositions[S.choix];
+const orientation = () => { const f = formatCourant(); return f.w > f.h ? "paysage" : f.w === f.h ? "carre" : "portrait"; };
+function dimensions(court) {
+  const f = formatCourant(); const pair = x => Math.round(x / 2) * 2;
+  return f.w >= f.h ? { w: pair(court * f.w / f.h), h: court } : { w: court, h: pair(court * f.h / f.w) };
+}
+function nbScenes() { return Math.max(1, Math.round((S.duree.s || 30) / (S.ia.secondes || 8))); }
+function tailleVideo() {
+  const o = orientation(), pro = S.ia.video === "sora-2-pro" && resCourante().court >= 1080;
+  return o === "paysage" ? (pro ? "1792x1024" : "1280x720") : (pro ? "1024x1792" : "720x1280");
+}
+function journal(msg) { P.journal.unshift(new Date().toLocaleTimeString("fr-FR") + "  " + msg); P.journal.length = Math.min(P.journal.length, 60); const j = $("#journal"); if (j) j.innerHTML = P.journal.map(l => `<div>${esc(l)}</div>`).join(""); }
+function parseDuree(t) {
+  t = String(t || "").trim().toLowerCase().replace(",", ".");
+  if (!t) return 0;
+  if (/^\d+(\.\d+)?$/.test(t)) return Math.round(parseFloat(t));
+  if (/^\d+:\d{1,2}(:\d{1,2})?$/.test(t)) return t.split(":").map(Number).reduce((a, b) => a * 60 + b, 0);
+  let s = 0, ok = false;
+  const h = t.match(/(\d+(?:\.\d+)?)\s*h/); if (h) { s += parseFloat(h[1]) * 3600; ok = true; }
+  const m = t.match(/(\d+(?:\.\d+)?)\s*m(?!s)/); if (m) { s += parseFloat(m[1]) * 60; ok = true; }
+  const sec = t.match(/(\d+(?:\.\d+)?)\s*(s|sec)/); if (sec) { s += parseFloat(sec[1]); ok = true; }
+  const fin = t.match(/(?:min|m)\s*(\d+)\s*$/); if (fin && !sec) s += parseInt(fin[1], 10);
+  return ok ? Math.round(s) : 0;
+}
+
+/* ---------- Validation des étapes ---------- */
+function etatEtape(i) {
+  const id = ETAPES[i].id;
+  switch (id) {
+    case "accueil": return S.autorise ? [true, "Tout est prêt : on commence ton histoire."] : [false, "Coche l'autorisation pour commencer."];
+    case "histoire": return S.choix >= 0 ? [true, "« " + (histoire()?.titre || "") + " » choisie."] : [false, "Choisis une des 6 histoires proposées."];
+    case "langue": return S.langue ? [true, langueCourante().nom + " choisi."] : [false, "Choisis la langue de ta vidéo."];
+    case "style": return S.style ? [true, "Style : " + styleCourant().nom] : [false, "Choisis un style d'image."];
+    case "format": return S.format ? [true, "Format " + S.format] : [false, "Choisis un format."];
+    case "duree": return S.duree.s > 0 ? [true, "Durée : " + fmtLong(S.duree.s) + " · " + nbScenes() + " scènes"] : [false, "Écris ou choisis une durée."];
+    case "resolution": return S.resolution ? [true, "Résolution " + resCourante().nom + " — Annie prend la main ensuite."] : [false, "Choisis une résolution."];
+    case "production": {
+      const sc = S.prod.scenes;
+      if (!sc.length) return [false, "La production n'a pas encore commencé."];
+      const v = sc.filter(s => s.valide).length;
+      return v === sc.length ? [true, "Toutes les scènes sont validées : place au montage."] : [false, `${v} / ${sc.length} scènes validées. Vérifie et valide chaque scène.`];
+    }
+    case "montage": return [true, "Le montage te plaît ? Continue vers les sous-titres."];
+    case "soustitres": return S.st.actif === null ? [false, "Dis-moi si tu veux des sous-titres."] : [true, S.st.actif ? "Sous-titres activés." : "Sans sous-titres."];
+    case "titre": return S.titre ? [true, "Titre : « " + S.titre + " »"] : [false, "Choisis un des 3 titres."];
+    case "couverture": return S.couvChoisie >= 0 && S.couvs[S.couvChoisie]?.img ? [true, "Couverture choisie."] : [false, "Choisis une des 3 couvertures."];
+    case "export": return [S.export.fait, S.export.fait ? "Ta série est enregistrée. Bravo !" : "Choisis ton dossier puis lance l'enregistrement."];
+  }
+  return [true, ""];
+}
+
+/* ---------- Rendu général ---------- */
+async function rendre({ defiler = false } = {}) {
+  await precharger();
+  const i = S.etape;
+  $("#frise").innerHTML = ETAPES.map((e, k) => `<button class="pas ${k === i ? "actif" : k < S.etapeMax || (k <= S.etapeMax && etatEtape(k)[0]) ? "fait" : ""}" type="button" data-a="aller" data-i="${k}" ${k > S.etapeMax ? "disabled" : ""}><span>${k < i && etatEtape(k)[0] ? "✓" : k + 1}</span>${e.nom}</button>`).join("");
+  $("#prog").style.width = (i / (ETAPES.length - 1) * 100) + "%";
+  $("#projet-nom").textContent = S.titre || histoire()?.titre || "Nouvelle série";
+  if (P.lecteur && !["montage", "soustitres", "export"].includes(ETAPES[i].id)) { P.lecteur.arreter(); }
+  const v = $("#vue");
+  v.innerHTML = VUES[ETAPES[i].id]();
+  APRES[ETAPES[i].id]?.();
+  majPied();
+  const actif = $(".pas.actif"); actif?.scrollIntoView({ inline: "center", block: "nearest" });
+  if (defiler) window.scrollTo({ top: 0, behavior: "smooth" });
+}
+function majPied() {
+  const [ok, aide] = etatEtape(S.etape);
+  $("#aide").textContent = aide;
+  $("#b-retour").disabled = S.etape === 0;
+  const der = S.etape === ETAPES.length - 1;
+  $("#b-continuer").textContent = der ? "Terminer ✓" : S.etape === 0 ? "Commencer →" : "Continuer →";
+  $("#b-continuer").disabled = !ok;
+}
+async function aller(k) {
+  if (k < 0 || k >= ETAPES.length || k > S.etapeMax) return;
+  if (P.lecteur) P.lecteur.arreter();
+  S.etape = k; sauver(); await rendre({ defiler: true });
+}
+async function continuer() {
+  const [ok] = etatEtape(S.etape);
+  if (!ok) return;
+  if (S.etape === ETAPES.length - 1) { toast("Ta série est terminée et enregistrée. Lance une « Nouvelle série » quand tu veux !", "ok"); return; }
+  const suivante = S.etape + 1;
+  if (ETAPES[suivante].id === "production" && !IA.connecte()) { try { await IA.connecter(); } catch (e) { toast(e.message, "err"); } }
+  S.etape = suivante; S.etapeMax = Math.max(S.etapeMax, suivante);
+  sauver(); await rendre({ defiler: true });
+  if (ETAPES[suivante].id === "production" && S.autorise && !S.prod.lance) pilote();
+}
+
+/* ======================================================================
+   VUES
+   ====================================================================== */
+const entete = (k, titre, sous) => `<div class="entete"><span class="kicker">Étape ${S.etape + 1} sur ${ETAPES.length} · ${esc(k)}</span><h1>${titre}</h1>${sous ? `<p class="sous">${sous}</p>` : ""}</div>`;
+
+const VUES = {
+  accueil() {
+    const mosa = STYLES.filter((_, i) => i % 4 === 0).map(s => `<div>${vignetteStyle(s)}</div>`).join("");
+    const co = IA.connecte();
+    return `
+    ${S.etapeMax > 0 ? `<div class="bandeau-reprise"><span style="font-size:22px">⟲</span><div class="espace"><b>Ton travail a été restauré.</b><div class="petit">Sauvegarde automatique du ${new Date(S.majLe).toLocaleString("fr-FR")} — « ${esc(histoire()?.titre || "série sans titre")} ».</div></div><button class="btn lumiere" data-a="aller" data-i="${S.etapeMax}">Reprendre à l'étape ${S.etapeMax + 1}</button></div>` : ""}
+    <section class="heros">
+      <div>
+        <span class="kicker">Annie Studio · Fabrique de séries vidéo IA</span>
+        <h1 style="margin-top:14px">De l'idée à la vidéo <span class="dore">montée,</span> en une seule traversée.</h1>
+        <p class="lede">Choisis une histoire, une langue, un style et un format. Annie écrit le scénario, crée tes personnages, leurs images de référence et chaque scène vidéo. Tu vérifies côte à côte, tu valides, et le montage se fait tout seul — sous-titres, titre et couverture compris.</p>
+        <div class="etapes-liste">
+          <div>Histoire depuis un lien, une phrase ou inventée — 6 propositions</div>
+          <div>5 langues, 64 styles d'image, formats et durée libres</div>
+          <div>Personnages, images de référence et scènes générés pour toi</div>
+          <div>Image et vidéo côte à côte, modifiables avant validation</div>
+          <div>Montage auto : blancs coupés, transitions, sous-titres</div>
+          <div>3 titres, 3 couvertures 3:4, enregistrement dans ton dossier</div>
+        </div>
+      </div>
+      <div class="vitrine"><div class="mosa">${mosa}${mosa}</div><p class="leg">64 styles d'image : du cinéma réaliste au pixel art, de l'aquarelle au cyberpunk.</p></div>
+    </section>
+
+    <div class="grille g2" style="margin-top:30px">
+      <div class="carte pile">
+        <h2>1 · Le cerveau de l'écriture</h2>
+        <p class="sous">Choisis l'IA qui écrit tes histoires et tes scénarios. Tu peux en changer à tout moment dans ⚙ Réglages.</p>
+        <div class="moteurs">${Object.entries(MOTEURS_TEXTE).map(([k, m]) => `<button class="choix moteur ${S.ia.moteur === k ? "sel" : ""}" data-a="moteur" data-v="${k}"><b>${m.nom}</b><small>${m.sous}</small></button>`).join("")}</div>
+        <p class="petit">Images : ChatGPT Images · Vidéos : Sora 2 (ChatGPT) ou animation locale. <b>Grok sert uniquement au texte — jamais Grok Imagine.</b></p>
+        <div class="ligne"><button class="btn ${co ? "ok" : ""}" data-a="connexion">${co ? "✓ Connecté aux IA" : "Se connecter aux IA (Puter)"}</button><span class="petit">Compte gratuit Puter : il donne accès à Claude, ChatGPT et Grok depuis l'application.</span></div>
+      </div>
+      <div class="carte pile">
+        <h2>2 · Ton autorisation</h2>
+        <p class="sous">Avant de commencer, Annie a besoin de ton accord pour piloter l'application à ta place pendant la production.</p>
+        <label class="autorisation ${S.autorise ? "sel" : ""}">
+          <input type="checkbox" data-champ="autorise" data-rendre ${S.autorise ? "checked" : ""}>
+          <span><b>J'autorise Annie (Claude) à prendre la main sur l'application.</b><br><span class="petit">Elle enchaîne seule le scénario, les personnages, les images de référence et les vidéos, puis prépare le montage. Tu gardes la main : tu peux tout vérifier, modifier, revenir en arrière ou mettre en pause à chaque instant.</span></span>
+        </label>
+        <p class="petit">💾 Tout est sauvegardé automatiquement dans ton navigateur : coupure de courant, PC déchargé ou mise en veille, tu reprends exactement où tu en étais.</p>
+      </div>
+    </div>`;
+  },
+
+  histoire() {
+    const m = S.source.mode;
+    const modes = [
+      ["lien", "🔗", "À partir d'un lien", "Donne-moi une vidéo : je la regarde, je l'écoute et je la recrée à ma façon avec de nouveaux personnages, dans le même style."],
+      ["phrase", "✍️", "À partir d'une phrase", "Écris une simple phrase, j'imagine 6 histoires complètes autour de ton idée."],
+      ["invente", "✨", "Invente pour moi", "Tu n'as pas d'idée ? Je t'invente 6 histoires originales, captivantes dès la première seconde."]
+    ];
+    let panneau = "";
+    if (m === "lien") panneau = `
+      <div class="carte pile">
+        <label class="ch">Lien de la vidéo (TikTok, YouTube, Instagram…)
+          <input type="url" placeholder="https://www.tiktok.com/@…/video/…" data-champ="source.lien" value="${esc(S.source.lien)}"></label>
+        <label class="depot" id="depot-src">
+          <input type="file" accept="video/*" data-import="source">
+          <b>${S.source.fichierNom ? "🎬 " + esc(S.source.fichierNom) : "Dépose aussi le fichier vidéo (recommandé)"}</b><br>
+          <span class="petit">Avec le fichier, je visualise vraiment les images et j'écoute la bande-son. Avec le lien seul, je lis le titre, l'auteur et la miniature.</span>
+        </label>
+        <div class="ligne"><button class="btn lumiere" data-a="analyser" ${P.enCours ? "disabled" : ""}>Analyser et proposer 6 histoires</button></div>
+        ${S.source.analyse ? `<div class="carte" style="background:var(--creux)"><h3>Ce que j'ai vu et entendu</h3><p class="sous" style="margin-top:6px">${esc(S.source.analyse.resume || "")}</p><div class="puces">${["style_visuel", "ambiance", "rythme", "type_personnages"].map(k => S.source.analyse[k] ? `<span class="puce">${esc(S.source.analyse[k])}</span>` : "").join("")}</div></div>` : ""}
+      </div>`;
+    if (m === "phrase") panneau = `
+      <div class="carte pile">
+        <label class="ch">Ta phrase
+          <textarea class="grand-champ" rows="2" placeholder="Une boulangère découvre que son pain exauce les vœux…" data-champ="source.phrase">${esc(S.source.phrase)}</textarea></label>
+        <div class="ligne"><button class="btn lumiere" data-a="proposer" ${P.enCours ? "disabled" : ""}>Imaginer 6 histoires</button></div>
+      </div>`;
+    if (m === "invente") panneau = `
+      <div class="carte pile">
+        <h3>Une envie de genre ? <span class="petit">(facultatif)</span></h3>
+        <div class="chips">${GENRES.map(g => `<button class="chip ${S.source.genres.includes(g) ? "sel" : ""}" data-a="genre" data-v="${esc(g)}">${g}</button>`).join("")}</div>
+        <div class="ligne"><button class="btn lumiere" data-a="proposer" ${P.enCours ? "disabled" : ""}>Inventer 6 histoires</button></div>
+      </div>`;
+    const props = S.propositions.length ? `
+      <div class="ligne" style="margin:30px 0 14px"><h2>Les 6 histoires</h2><span class="espace"></span><button class="btn" data-a="proposer" ${P.enCours ? "disabled" : ""}>↻ 6 autres propositions</button></div>
+      <div class="grille g3">${S.propositions.map((h, k) => `
+        <button class="choix histoire ${S.choix === k ? "sel" : ""}" data-a="choisir" data-i="${k}">
+          <span class="num">Histoire ${k + 1}${h.genre ? " · " + esc(h.genre) : ""}</span>
+          <h3>${esc(h.titre)}</h3>
+          <span class="hook">${esc(h.accroche)}</span>
+          <p class="petit" style="color:var(--encre);opacity:.85">${esc(h.resume)}</p>
+          <div class="puces">${(h.personnages || []).slice(0, 4).map(p => `<span class="puce">${esc(p.nom)}${p.role ? " · " + esc(p.role) : ""}</span>`).join("")}${h.ton ? `<span class="puce">${esc(h.ton)}</span>` : ""}</div>
+        </button>`).join("")}</div>` : "";
+    return entete("Histoire", "Comment veux-tu <span class='dore'>choisir</span> ton histoire ?", "Trois façons de commencer. À chaque fois, je te propose 6 histoires : tu choisis celle qui te fait vibrer.") + `
+      <div class="grille g3" style="margin-bottom:18px">${modes.map(([id, ico, t, d]) => `<button class="choix mode ${m === id ? "sel" : ""}" data-a="mode" data-v="${id}"><span class="ico">${ico}</span><h3>${t}</h3><p class="petit">${d}</p></button>`).join("")}</div>
+      ${panneau}
+      ${P.enCours && P.tache === "histoire" ? `<div class="carte attente" style="margin-top:18px"><div class="spin"></div>${esc(P.message || "J'écris tes histoires…")}</div>` : ""}
+      ${props}`;
+  },
+
+  langue() {
+    return entete("Langue", "Dans quelle <span class='dore'>langue</span> ?", "Dialogues, voix, sous-titres et textes à l'écran seront dans cette langue.") + `
+      <div class="grille g4">${LANGUES.map(l => `<button class="choix ${S.langue === l.id ? "sel" : ""}" data-a="pose" data-champ="langue" data-v="${l.id}" style="padding:26px">
+        <span style="font-family:var(--f-titre);font-size:54px;line-height:1" class="dore">${l.drapeau}</span>
+        <h3 style="margin-top:10px">${l.nom}</h3><p class="petit">${l.natif}</p></button>`).join("")}</div>`;
+  },
+
+  style() {
+    const filtre = (P.filtreStyle || "").toLowerCase();
+    return entete("Style d'image", "Choisis ton <span class='dore'>style</span> parmi 64", "Chaque vignette montre l'esprit du style. Tu peux aussi demander à l'IA de créer de vrais aperçus.") + `
+      <div class="ligne" style="margin-bottom:16px"><input type="text" id="filtre-style" placeholder="Rechercher un style (anime, néon, aquarelle…)" value="${esc(P.filtreStyle || "")}" style="max-width:380px">
+      <span class="espace"></span>${S.style ? `<span class="puce">Choisi : ${esc(styleCourant().nom)}</span>` : ""}<button class="btn" data-a="apercus" ${P.enCours ? "disabled" : ""}>✦ Créer les aperçus avec l'IA</button></div>
+      ${S.source.analyse?.style_suggere && STYLES.find(s => s.id === S.source.analyse.style_suggere) ? `<p class="petit" style="margin-bottom:12px">💡 D'après la vidéo analysée, je te conseille : <b>${esc(STYLES.find(s => s.id === S.source.analyse.style_suggere).nom)}</b></p>` : ""}
+      <div class="grille g8">${STYLES.filter(s => !filtre || s.nom.toLowerCase().includes(filtre) || s.prompt.includes(filtre)).map(s => `
+        <button class="choix style-c ${S.style === s.id ? "sel" : ""}" data-a="pose" data-champ="style" data-v="${s.id}" title="${esc(s.prompt)}">
+          <span class="vis">${P.apercus.get(s.id) ? `<img src="${P.apercus.get(s.id)}" alt="">` : vignetteStyle(s)}</span>
+          <span class="lib"><small>N° ${String(s.num).padStart(2, "0")}</small>${esc(s.nom)}</span>
+        </button>`).join("")}</div>`;
+  },
+
+  format() {
+    return entete("Format", "Quel <span class='dore'>format</span> d'image ?", "Selon où tu publieras ta série.") + `
+      <div class="grille g4">${FORMATS.map(f => { const k = 84 / Math.max(f.w, f.h); return `
+        <button class="choix ${S.format === f.id ? "sel" : ""}" data-a="pose" data-champ="format" data-v="${f.id}">
+          <span class="forme"><i style="width:${f.w * k}px;height:${f.h * k}px"></i></span>
+          <h3>${f.nom}</h3><p class="petit">${f.usage}</p></button>`; }).join("")}</div>`;
+  },
+
+  duree() {
+    const s = S.duree.s;
+    return entete("Durée", "Combien de <span class='dore'>temps</span> ?", "Aucune limite : écris la durée que tu veux (ex. 45, 1:30, 2 min, 1 h 10), ou choisis une durée rapide.") + `
+      <div class="carte pile" style="max-width:760px">
+        <input type="text" class="grand-champ" id="duree-champ" placeholder="ex. 1 min 30" value="${esc(S.duree.brut)}">
+        <div class="chips">${DUREES_RAPIDES.map(d => `<button class="chip ${s === d.s ? "sel" : ""}" data-a="duree" data-v="${d.s}">${d.nom}</button>`).join("")}</div>
+        <p id="duree-info" class="sous">${s ? `= <b>${fmtLong(s)}</b> · environ <b>${nbScenes()} scènes</b> de ${S.ia.secondes} s (avant coupe des blancs)` : "Un nombre seul est compris en secondes. Écris « 3 min » pour des minutes."}</p>
+        ${s > 600 ? `<p class="petit">⏱ Longue vidéo : la génération prendra du temps, mais tout est sauvegardé au fil de l'eau.</p>` : ""}
+      </div>`;
+  },
+
+  resolution() {
+    return entete("Résolution", "Quelle <span class='dore'>résolution</span> ?", "Taille finale de ta vidéo au format " + esc(S.format || "") + ". Après ce choix, Annie prend la main pour lancer la production.") + `
+      <div class="grille g4">${RESOLUTIONS.map(r => { const d = dimensions(r.court); return `
+        <button class="choix ${S.resolution === r.id ? "sel" : ""}" data-a="pose" data-champ="resolution" data-v="${r.id}" style="padding:24px">
+          <span style="font-family:var(--f-titre);font-size:40px;line-height:1" class="dore">${r.id}</span>
+          <h3 style="margin-top:8px">${r.nom}</h3><p class="petit">${d.w} × ${d.h} px</p><p class="petit">${r.note}</p></button>`; }).join("")}</div>`;
+  },
+
+  production() {
+    const pr = S.prod, sc = pr.scenes, ps = pr.persos;
+    const nImg = sc.filter(s => s.img).length, nVid = sc.filter(s => s.vid || s.local).length, nP = ps.filter(p => p.img).length;
+    const phases = [
+      ["Scénario", pr.bible ? 1 : P.enCours && !pr.bible ? 0.4 : 0, pr.bible ? sc.length + " scènes écrites" : "Écriture…"],
+      ["Personnages", ps.length ? nP / ps.length : 0, ps.length ? `${nP} / ${ps.length} images` : "En attente"],
+      ["Images de référence", sc.length ? nImg / sc.length : 0, sc.length ? `${nImg} / ${sc.length} scènes` : "En attente"],
+      ["Vidéos des scènes", sc.length ? nVid / sc.length : 0, sc.length ? `${nVid} / ${sc.length} vidéos` : "En attente"]
+    ];
+    const f = formatCourant();
+    return entete("Production", "Annie a pris <span class='dore'>la main</span>", "Scénario, personnages, images de référence puis vidéos : tout s'enchaîne automatiquement. Vérifie chaque scène côte à côte, modifie si besoin, puis valide.") + `
+      <div class="carte pile">
+        <div class="pipeline">${phases.map(([t, p, d]) => `<div class="phase ${p >= 1 ? "fini" : ""}"><b>${t}</b><small>${d}</small><div class="jauge"><i style="width:${Math.round(p * 100)}%"></i></div></div>`).join("")}</div>
+        <div class="ligne">
+          ${P.enCours ? `<button class="btn" data-a="pause">❚❚ Mettre en pause</button><span class="statut run">Annie travaille…</span>` : `<button class="btn lumiere" data-a="pilote">${pr.lance ? "▶ Reprendre la génération automatique" : "▶ Lancer la production automatique"}</button>`}
+          <span class="espace"></span>
+          ${sc.length ? `<button class="btn ok" data-a="tout-valider">✓ Tout valider</button>` : ""}
+          ${pr.bible ? `<button class="btn fantome danger mini" data-a="reecrire">Réécrire le scénario</button>` : ""}
+        </div>
+        <div class="journal" id="journal">${P.journal.map(l => `<div>${esc(l)}</div>`).join("") || "<div>Prête. Dès que tu lances, je te raconte ce que je fais ici.</div>"}</div>
+      </div>
+      ${pr.bible ? `<div class="carte"><span class="kicker">Synopsis · ${esc(langueCourante().nom)} · ${esc(styleCourant()?.nom || "")} · ${esc(S.format)}</span><h2 style="margin:6px 0">${esc(pr.bible.titre || histoire()?.titre || "")}</h2><p class="sous">${esc(pr.bible.synopsis || "")}</p></div>` : ""}
+      ${ps.length ? `<h2 style="margin:28px 0 14px">Les personnages</h2><div class="grille g4">${ps.map((p, k) => vuePerso(p, k)).join("")}</div>` : ""}
+      ${sc.length ? `<div class="ligne" style="margin:30px 0 14px"><h2>Les scènes</h2><span class="espace"></span><span class="petit">À gauche l'image de référence, à droite la vidéo qui va avec.</span></div>${sc.map((s, k) => vueScene(s, k, f)).join("")}` : ""}`;
+  },
+
+  montage() {
+    return entete("Montage", "Le <span class='dore'>montage</span> se fait tout seul", "Scène par scène : les blancs sont coupés et les transitions posées automatiquement. Ajuste si tu veux, puis continue.") + `
+      <div class="studio">
+        <div class="studio-ecran">${vueEcran()}<div class="frise-montage" id="frise-montage"></div></div>
+        <div class="pile">
+          <div class="carte pile">
+            <h3>Coupe des blancs</h3>
+            <label class="interrupteur"><input type="checkbox" data-champ="montage.couper" data-remonter ${S.montage.couper ? "checked" : ""}> Couper les silences automatiquement</label>
+            <label class="ch">Sensibilité de la coupe <input type="range" min="0" max="1" step="0.05" value="${S.montage.sensibilite}" data-champ="montage.sensibilite" data-remonter></label>
+            <label class="ch">Couper les pauses plus longues que <b id="v-pause">${S.montage.pauseMax.toFixed(1)} s</b><input type="range" min="0.4" max="3" step="0.1" value="${S.montage.pauseMax}" data-champ="montage.pauseMax" data-remonter></label>
+          </div>
+          <div class="carte pile">
+            <h3>Transitions</h3>
+            <label class="ch">Durée des transitions <b id="v-trans">${S.montage.dureeTrans.toFixed(1)} s</b><input type="range" min="0.2" max="1.5" step="0.1" value="${S.montage.dureeTrans}" data-champ="montage.dureeTrans" data-remonter></label>
+            <button class="btn" data-a="trans-auto">✦ Choisir les transitions automatiquement</button>
+            <p class="petit">Chaque transition se change aussi sous l'écran, entre deux scènes.</p>
+          </div>
+          <div class="carte" id="stats-montage"><div class="attente"><div class="spin"></div>Analyse des scènes…</div></div>
+        </div>
+      </div>`;
+  },
+
+  soustitres() {
+    const st = S.st, presets = TEXTES_PRESETS[S.langue] || TEXTES_PRESETS.fr;
+    const scenes = S.prod.scenes;
+    const opts = st.actif ? `
+      <div class="carte pile">
+        <h3>Modèle</h3>
+        <div class="grille" style="grid-template-columns:repeat(auto-fill,minmax(120px,1fr))">${SOUS_TITRES.map(m => `<button class="choix st-modele ${st.modele === m.id ? "sel" : ""}" data-a="st-modele" data-v="${m.id}"><span class="ap">${apercuST(m)}</span><span class="lib">${m.nom}</span></button>`).join("")}</div>
+      </div>
+      <div class="carte pile">
+        <h3>Animation</h3>
+        <div class="chips">${ANIMATIONS_ST.map(a => `<button class="chip ${st.anim === a.id ? "sel" : ""}" data-a="st" data-k="anim" data-v="${a.id}">${a.nom}</button>`).join("")}</div>
+        <h3>Couleurs</h3>
+        <div class="pastilles">${PALETTES_ST.map(([a, b]) => `<button class="pastille ${st.couleur === a && st.accent === b ? "sel" : ""}" style="background:linear-gradient(135deg,${a} 50%,${b} 50%)" data-a="st-palette" data-v="${a},${b}" title="${a} / ${b}"></button>`).join("")}</div>
+        <div class="ligne"><label class="ligne petit"><input type="color" value="${st.couleur}" data-champ="st.couleur" data-st> Texte</label><label class="ligne petit"><input type="color" value="${st.accent}" data-champ="st.accent" data-st> Accent</label><label class="ligne petit"><input type="color" value="${st.contour || "#000000"}" data-champ="st.contour" data-st> Contour</label></div>
+        <h3>Police et taille</h3>
+        <select data-champ="st.police" data-st>${POLICES.map(p => `<option ${st.police === p ? "selected" : ""}>${p}</option>`).join("")}</select>
+        <input type="range" min="3" max="12" step="0.2" value="${st.taille}" data-champ="st.taille" data-st>
+        <label class="ch">Mots affichés ensemble <input type="range" min="1" max="10" step="1" value="${st.mots}" data-champ="st.mots" data-remonter></label>
+        <div class="chips">${[["haut", "En haut"], ["milieu", "Au milieu"], ["bas", "En bas"]].map(([v, n]) => `<button class="chip ${st.pos === v ? "sel" : ""}" data-a="st" data-k="pos" data-v="${v}">${n}</button>`).join("")}
+          <button class="chip ${st.maj ? "sel" : ""}" data-a="st" data-k="maj" data-v="${!st.maj}">MAJUSCULES</button></div>
+        <h3>Texte des sous-titres</h3>
+        <div class="chips"><button class="chip ${st.source === "script" ? "sel" : ""}" data-a="st-source" data-v="script">Dialogues du scénario</button><button class="chip ${st.source === "audio" ? "sel" : ""}" data-a="st-source" data-v="audio">Transcrire l'audio des vidéos</button></div>
+      </div>` : "";
+    return entete("Sous-titres et textes", "Des <span class='dore'>sous-titres</span> ?", "Choisis un modèle, des couleurs et un style (dégradé, mot à mot, karaoké…). Ajoute aussi des textes à l'écran : « 1 semaine plus tard », « Précédemment »…") + `
+      <div class="studio">
+        <div class="studio-ecran">${vueEcran()}</div>
+        <div class="pile">
+          <div class="carte pile">
+            <h3>Veux-tu des sous-titres ?</h3>
+            <div class="grille" style="grid-template-columns:1fr 1fr"><button class="choix ${st.actif === true ? "sel" : ""}" data-a="st-actif" data-v="1"><h3>Oui</h3><p class="petit">Sous-titres incrustés</p></button><button class="choix ${st.actif === false ? "sel" : ""}" data-a="st-actif" data-v="0"><h3>Non</h3><p class="petit">Image seule</p></button></div>
+          </div>
+          ${opts}
+          <div class="carte pile">
+            <h3>Textes à l'écran</h3>
+            <div class="chips">${presets.map(t => `<button class="chip" data-a="texte-preset" data-v="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+            <div class="ligne"><input type="text" id="texte-perso" placeholder="Ton texte…" style="flex:1"><button class="btn" data-a="texte-perso">Ajouter</button></div>
+            <div class="grille" style="grid-template-columns:1fr 1fr">
+              <label class="ch">Sur la scène <select id="texte-scene">${scenes.map((s, k) => `<option value="${s.id}" ${P.sceneTexte === s.id ? "selected" : ""}>Scène ${k + 1} — ${esc((s.titre || "").slice(0, 24))}</option>`).join("")}</select></label>
+              <label class="ch">Style <select id="texte-style">${STYLES_TEXTE.map(s => `<option value="${s.id}">${s.nom}</option>`).join("")}</select></label>
+            </div>
+            <div class="chips" id="texte-pos">${[["haut", "Haut"], ["centre", "Centre"], ["bas", "Bas"]].map(([v, n], i) => `<button class="chip ${(P.texPos || "centre") === v ? "sel" : ""}" data-a="tex-pos" data-v="${v}">${n}</button>`).join("")}</div>
+            ${S.textes.length ? `<div class="pile">${S.textes.map(o => { const k = scenes.findIndex(s => s.id === o.sceneId); return `<div class="serie"><div class="t"><b>${esc(o.texte)}</b><span class="petit">Scène ${k + 1} · ${esc(STYLES_TEXTE.find(s => s.id === o.style)?.nom || "")} · ${esc(o.pos)}</span></div><button class="btn mini" data-a="texte-voir" data-id="${o.id}">Voir</button><button class="btn mini danger" data-a="texte-suppr" data-id="${o.id}">✕</button></div>`; }).join("")}</div>` : `<p class="petit">Aucun texte ajouté. Les transitions « au noir » sont idéales pour un « 1 semaine plus tard ».</p>`}
+            ${suggestionsTextes()}
+          </div>
+        </div>
+      </div>`;
+  },
+
+  titre() {
+    return entete("Titre", "Trois <span class='dore'>titres</span> pour ta série", "Choisis celui qui donne envie de cliquer, ou écris le tien.") + `
+      ${P.enCours && P.tache === "titres" ? `<div class="carte attente"><div class="spin"></div>Je cherche des titres accrocheurs…</div>` : ""}
+      <div class="grille g3">${S.titres.map(t => `<button class="choix titre-c ${S.titre === t.titre ? "sel" : ""}" data-a="titre" data-v="${esc(t.titre)}" style="padding:24px"><span class="num">Titre</span><h3 style="margin:8px 0">${esc(t.titre)}</h3><p class="petit">${esc(t.accroche || "")}</p></button>`).join("")}</div>
+      <div class="carte pile" style="margin-top:18px;max-width:760px">
+        <div class="ligne"><button class="btn" data-a="titres" ${P.enCours ? "disabled" : ""}>↻ 3 autres titres</button></div>
+        <label class="ch">Ou ton propre titre <input type="text" id="titre-perso" value="${esc(S.titres.some(t => t.titre === S.titre) ? "" : S.titre)}" placeholder="Mon titre…"></label>
+      </div>`;
+  },
+
+  couverture() {
+    return entete("Couverture", "Trois <span class='dore'>couvertures</span> en 3:4", "Créées avec ChatGPT Images, avec ton titre « " + esc(S.titre) + " ». Choisis ta préférée.") + `
+      <div class="grille g3" style="max-width:1100px">${[0, 1, 2].map(k => { const c = S.couvs[k] || {}; return `
+        <div class="choix couv ${S.couvChoisie === k ? "sel" : ""}" ${c.img ? `data-a="couv" data-i="${k}"` : ""} role="button" tabindex="0">
+          <div class="vis">${c.img ? `<img src="${URLS.get(c.img)}" alt="Couverture ${k + 1}">` : c.etat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>ChatGPT dessine…</div>` : c.etat === "erreur" ? `<div class="attente">⚠ ${esc(c.err || "Erreur")}</div>` : `<div class="attente">En attente</div>`}</div>
+          <div class="corps"><b>Couverture ${k + 1}</b><span class="espace"></span><button class="btn mini" data-a="couv-refaire" data-i="${k}">↻ Refaire</button><label class="btn mini">Importer<input type="file" accept="image/*" hidden data-import="couv" data-i="${k}"></label></div>
+        </div>`; }).join("")}</div>
+      <div class="ligne" style="margin-top:16px"><button class="btn" data-a="couvs" ${P.enCours ? "disabled" : ""}>↻ Refaire les 3 couvertures</button></div>`;
+  },
+
+  export() {
+    const d = dimensions(resCourante().court);
+    const peutDossier = "showDirectoryPicker" in window;
+    return entete("Enregistrer", "Ta série est <span class='dore'>prête</span>", "Choisis toi-même le dossier où enregistrer ta vidéo montée et sa page de couverture.") + `
+      <div class="studio">
+        <div class="studio-ecran">${S.export.video ? `<div class="toile"><video src="${URLS.get(S.export.video)}" controls playsinline style="max-height:62vh;max-width:100%"></video></div>` : vueEcran()}</div>
+        <div class="pile">
+          <div class="carte pile">
+            <div class="resume">
+              <div><small>Titre</small><b>${esc(S.titre)}</b></div>
+              <div><small>Langue</small><b>${esc(langueCourante().nom)}</b></div>
+              <div><small>Style</small><b>${esc(styleCourant()?.nom || "")}</b></div>
+              <div><small>Format</small><b>${esc(S.format)} · ${d.w}×${d.h}</b></div>
+              <div><small>Scènes</small><b>${S.prod.scenes.length}</b></div>
+              <div><small>Sous-titres</small><b>${S.st.actif ? esc(SOUS_TITRES.find(m => m.id === S.st.modele)?.nom || "Oui") : "Non"}</b></div>
+            </div>
+            ${S.couvChoisie >= 0 && S.couvs[S.couvChoisie]?.img ? `<img src="${URLS.get(S.couvs[S.couvChoisie].img)}" alt="Couverture" style="width:120px;border-radius:12px;aspect-ratio:3/4;object-fit:cover">` : ""}
+          </div>
+          <div class="carte pile">
+            <h3>1 · Le dossier</h3>
+            ${peutDossier ? `<button class="btn ${P.dossier ? "ok" : ""}" data-a="dossier">${P.dossier ? "📁 " + esc(P.dossier.name) + " — changer" : "📁 Choisir mon dossier"}</button>` : `<p class="petit">Ton navigateur ne permet pas de choisir un dossier (utilise Chrome ou Edge sur ordinateur pour cela). Les fichiers seront téléchargés et tu pourras les ranger où tu veux.</p>`}
+            <label class="interrupteur"><input type="checkbox" id="opt-rushes" ${P.optRushes ? "checked" : ""}> Ajouter les rushes (personnages, images de référence, clips)</label>
+            <label class="interrupteur"><input type="checkbox" id="opt-srt" ${P.optSrt !== false ? "checked" : ""}> Ajouter le fichier de sous-titres (.srt)</label>
+          </div>
+          <div class="carte pile">
+            <h3>2 · Monter et enregistrer</h3>
+            <p class="petit">Le montage final se calcule en temps réel (${fmtLong(P.totalMontage || S.duree.s)} environ). Garde cet onglet ouvert et au premier plan pendant le rendu.</p>
+            <div class="progression"><i id="rendu-prog" style="width:${S.export.fait ? 100 : 0}%"></i></div>
+            <p class="petit" id="rendu-info">${S.export.fait ? "✓ Enregistré : " + esc(S.export.fichiers.join(", ")) : ""}</p>
+            <div class="ligne"><button class="btn lumiere" data-a="rendu" ${P.rendu ? "disabled" : ""}>${S.export.fait ? "↻ Refaire et enregistrer" : "🎬 Monter et enregistrer"}</button>
+            ${S.export.video ? `<button class="btn" data-a="retelecharger">⬇ Télécharger encore</button>` : ""}</div>
+          </div>
+        </div>
+      </div>`;
+  }
+};
+
+/* ---------- Morceaux de vues ---------- */
+function vuePerso(p, k) {
+  return `<div class="choix perso" id="pe-${p.id}">
+    <div class="vis">${p.img ? `<img src="${URLS.get(p.img)}" alt="${esc(p.nom)}">` : p.etat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>Création…</div>` : p.etat === "erreur" ? `<div class="attente">⚠ ${esc(p.err || "")}</div>` : `<div class="attente">En attente</div>`}</div>
+    <div class="corps"><h3>${esc(p.nom)}</h3><p>${esc(p.role ? p.role + " — " : "")}${esc(p.apparence || "")}</p>
+      <div class="outils"><button class="btn mini" data-a="perso-refaire" data-i="${k}">↻ Refaire</button><label class="btn mini">Importer<input type="file" accept="image/*" hidden data-import="perso" data-i="${k}"></label></div>
+      <details class="prompts"><summary>Modifier</summary><textarea data-champ="prod.persos.${k}.apparence">${esc(p.apparence || "")}</textarea><textarea data-champ="prod.persos.${k}.tenue" placeholder="Tenue">${esc(p.tenue || "")}</textarea><button class="btn mini" data-a="perso-refaire" data-i="${k}" style="margin-top:6px">Appliquer et refaire</button></details>
+    </div></div>`;
+}
+function badge(etat, ok, nom) {
+  if (ok) return `<span class="statut ok">${nom} ✓</span>`;
+  if (etat === "encours") return `<span class="statut run">${nom}…</span>`;
+  if (etat === "erreur") return `<span class="statut err">${nom} ⚠</span>`;
+  return `<span class="statut">${nom}</span>`;
+}
+function vueScene(s, k, f) {
+  const w = f.w, h = f.h;
+  const taille = `aspect-ratio:${w}/${h};width:min(100%, calc(460px * ${w} / ${h}))`;
+  const locuteur = S.prod.persos.find(p => p.id === s.locuteur)?.nom || (s.locuteur && s.locuteur !== "narrateur" ? s.locuteur : "Narration");
+  const media = s.local
+    ? (s.img ? `<img src="${URLS.get(s.img)}" alt="" style="animation:kb 8s ease-in-out infinite alternate">` : "")
+    : s.vid ? `<video src="${URLS.get(s.vid)}" controls playsinline preload="metadata"></video>` : "";
+  return `<article class="scene ${s.valide ? "valide" : ""}" id="sc-${s.id}">
+    <div class="scene-tete"><span class="scene-num">${String(k + 1).padStart(2, "0")}</span>
+      <div><h3>${esc(s.titre || "Scène " + (k + 1))}</h3><span class="petit">${esc(s.decor || "")}${s.temps ? " · " + esc(s.temps) : ""}</span></div>
+      <span class="espace"></span>${badge(s.imgEtat, !!s.img, "Image")}${badge(s.vidEtat, !!(s.vid || s.local), s.local ? "Animée" : "Vidéo")}
+      <button class="btn mini ${s.valide ? "ok plein" : "ok"}" data-a="valider" data-i="${k}" ${s.img && (s.vid || s.local) ? "" : "disabled"}>${s.valide ? "✓ Validée" : "Valider la scène"}</button>
+    </div>
+    <div class="duo">
+      <div>
+        <div class="ecran" style="${taille}"><span class="etiq">Image de référence</span>
+          ${s.img ? `<img src="${URLS.get(s.img)}" alt="Image de référence scène ${k + 1}">` : s.imgEtat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>Image en création…</div>` : s.imgEtat === "erreur" ? `<div class="attente">⚠ ${esc(s.imgErr || "")}</div>` : `<div class="vide">En attente</div>`}
+        </div>
+        <div class="outils"><button class="btn mini" data-a="img-refaire" data-i="${k}">↻ Refaire l'image</button><label class="btn mini">Importer une image<input type="file" accept="image/*" hidden data-import="img" data-i="${k}"></label></div>
+      </div>
+      <div>
+        <div class="ecran" style="${taille}"><span class="etiq">${s.local ? "Image animée" : "Vidéo"}</span>
+          ${media || (s.vidEtat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>Vidéo en création… (1 à 5 min)</div>` : s.vidEtat === "erreur" ? `<div class="attente">⚠ ${esc(s.vidErr || "")}<br><span class="petit">Essaie « Animer l'image » ou importe ta vidéo.</span></div>` : `<div class="vide">${s.img ? "Prête à être animée" : "Attend son image de référence"}</div>`)}
+        </div>
+        <div class="outils"><button class="btn mini" data-a="vid-refaire" data-i="${k}" ${s.img ? "" : "disabled"}>↻ Refaire la vidéo</button><button class="btn mini" data-a="vid-local" data-i="${k}" ${s.img ? "" : "disabled"}>✦ Animer l'image</button><label class="btn mini">Importer une vidéo<input type="file" accept="video/*" hidden data-import="vid" data-i="${k}"></label></div>
+      </div>
+    </div>
+    ${s.dialogue ? `<p class="dialogue"><b>${esc(locuteur)}</b> « ${esc(s.dialogue)} »</p>` : `<p class="dialogue"><b>Sans dialogue</b> ${esc(s.action || "")}</p>`}
+    <details class="prompts"><summary>✎ Modifier cette scène (consigne, dialogue, prompts)</summary>
+      <label class="ch" style="margin-top:10px">Dis ce que tu veux changer, en une phrase
+        <textarea data-champ="prod.scenes.${k}.consigne" placeholder="ex. Mets-la sous la pluie, plan plus serré, elle sourit">${esc(s.consigne || "")}</textarea></label>
+      <div class="outils"><button class="btn mini" data-a="consigne" data-cible="img" data-i="${k}">Appliquer à l'image</button><button class="btn mini" data-a="consigne" data-cible="vid" data-i="${k}">Appliquer à la vidéo</button></div>
+      <label class="ch" style="margin-top:10px">Dialogue (${esc(langueCourante().nom)})<textarea data-champ="prod.scenes.${k}.dialogue">${esc(s.dialogue || "")}</textarea></label>
+      <label class="ch">Prompt image<textarea data-champ="prod.scenes.${k}.promptImage">${esc(s.promptImage || "")}</textarea></label>
+      <label class="ch">Prompt vidéo<textarea data-champ="prod.scenes.${k}.promptVideo">${esc(s.promptVideo || "")}</textarea></label>
+    </details>
+  </article>`;
+}
+function vueEcran() {
+  return `<div class="toile"><canvas id="toile"></canvas></div>
+    <div class="commandes"><button class="btn rond lumiere" data-a="lecture" id="b-lecture" aria-label="Lecture">▶</button>
+    <input type="range" id="curseur" min="0" max="1" step="0.01" value="0" aria-label="Position">
+    <span class="temps" id="temps">0:00 / 0:00</span>
+    <button class="btn rond fantome" data-a="son" id="b-son" aria-label="Son">${P.muet ? "🔇" : "🔊"}</button></div>`;
+}
+function apercuST(m) {
+  const mots = m.maj ? "LE SECRET EST LÀ" : "Le secret est là";
+  const base = `font-family:'${m.police}';font-weight:${m.graisse};font-size:${m.anim === "mot" ? 26 : 17}px;${m.italique ? "font-style:italic;" : ""}`;
+  const contour = m.contour ? `-webkit-text-stroke:1px ${m.contour};paint-order:stroke fill;text-shadow:0 2px 0 ${m.contour};` : "";
+  const fond = m.fond ? `background:${m.fond};padding:4px 8px;border-radius:6px;` : "";
+  if (m.anim === "degrade") return `<span style="${base}background:linear-gradient(90deg,${m.couleur},${m.accent});-webkit-background-clip:text;color:transparent">${mots}</span>`;
+  if (m.anim === "mot") return `<span style="${base}color:${m.accent};${contour}">${m.maj ? "SECRET" : "secret"}</span>`;
+  if (m.anim === "neon") return `<span style="${base}color:#fff;text-shadow:0 0 8px ${m.accent},0 0 16px ${m.accent}">${mots}</span>`;
+  if (m.anim === "surligne") return `<span style="${base}color:${m.couleur}">Le <span style="background:${m.accent};padding:0 4px;border-radius:4px">secret</span> est là</span>`;
+  const w = mots.split(" ");
+  return `<span style="${base}color:${m.couleur};${contour}${fond}">${w.map((x, i) => i === 1 && (m.anim === "karaoke" || m.anim === "pop") ? `<span style="color:${m.accent}">${x}</span>` : x).join(" ")}</span>`;
+}
+function suggestionsTextes() {
+  const sug = S.prod.scenes.map((s, k) => s.temps ? { k, t: s.temps, id: s.id } : null).filter(Boolean).filter(x => !S.textes.some(o => o.sceneId === x.id && o.texte === x.t));
+  if (!sug.length) return "";
+  return `<p class="petit">💡 Suggestions du scénario :</p><div class="chips">${sug.map(x => `<button class="chip" data-a="texte-sug" data-id="${x.id}" data-v="${esc(x.t)}">Scène ${x.k + 1} : ${esc(x.t)}</button>`).join("")}</div>`;
+}
+
+/* ---------- Après rendu ---------- */
+const APRES = {
+  style() {
+    const f = $("#filtre-style");
+    f?.addEventListener("input", () => { P.filtreStyle = f.value; const pos = f.selectionStart; rendre().then(() => { const n = $("#filtre-style"); n.focus(); n.setSelectionRange(pos, pos); }); });
+    chargerApercus();
+  },
+  duree() {
+    const c = $("#duree-champ");
+    c.addEventListener("input", () => {
+      S.duree.brut = c.value; S.duree.s = parseDuree(c.value); sauver();
+      $("#duree-info").innerHTML = S.duree.s ? `= <b>${fmtLong(S.duree.s)}</b> · environ <b>${nbScenes()} scènes</b> de ${S.ia.secondes} s (avant coupe des blancs)` : "Je n'ai pas compris cette durée. Exemples : 45, 1:30, 2 min, 1 h 10.";
+      $$(".chip[data-a=duree]").forEach(b => b.classList.toggle("sel", +b.dataset.v === S.duree.s));
+      majPied();
+    });
+  },
+  montage() { monterLecteur(true); },
+  soustitres() { monterLecteur(false); },
+  export() { if (!S.export.video) monterLecteur(false); },
+  titre() {
+    if (!S.titres.length && !P.enCours) genererTitres();
+    const c = $("#titre-perso");
+    c?.addEventListener("input", () => { S.titre = c.value.trim(); sauver(); $$(".titre-c").forEach(b => b.classList.toggle("sel", b.dataset.v === S.titre)); majPied(); });
+  },
+  couverture() { if (!S.couvs.length && !P.enCours) genererCouvertures(); }
+};
+
+/* ======================================================================
+   HISTOIRES
+   ====================================================================== */
+async function analyserLien() {
+  const lien = S.source.lien.trim();
+  if (!lien && !P.fichierSource) { toast("Colle un lien ou dépose un fichier vidéo.", "err"); return; }
+  if (!IA.connecte()) await IA.connecter();
+  P.enCours = true; P.tache = "histoire"; P.message = "Je regarde et j'écoute la vidéo…"; await rendre();
+  try {
+    const meta = lien ? await IA.lireLien(lien) : {};
+    const images = [];
+    let transcription = "";
+    if (P.fichierSource) {
+      P.message = "J'extrais les images clés de la vidéo…"; await rendre();
+      const pl = await Media.planche(P.fichierSource, 6);
+      images.push(pl.url);
+      P.message = "J'écoute la bande-son…"; await rendre();
+      transcription = (await IA.transcrire(P.fichierSource)) || "";
+    }
+    if (meta.miniature) images.push(meta.miniature);
+    P.message = "J'analyse le style, l'ambiance et les personnages…"; await rendre();
+    const consigne = `Analyse cette vidéo de réseau social pour pouvoir en créer une version originale.
+Lien : ${lien || "(fichier local)"}
+Titre / description publique : ${meta.titre || "inconnu"}
+Auteur : ${meta.auteur || "inconnu"} — Plateforme : ${meta.plateforme || "inconnue"}
+${transcription ? "Transcription de l'audio : " + transcription.slice(0, 3000) : "Pas de transcription disponible."}
+${images.length ? "Les images jointes sont des captures de la vidéo (planche contact) et/ou sa miniature." : ""}
+Identifie le style visuel exact, l'ambiance, le rythme, le type de personnages, la structure narrative et le type d'accroche.
+Format : {"resume": "ce qui se passe, 2-3 phrases", "style_visuel": "...", "ambiance": "...", "rythme": "...", "type_personnages": "...", "structure": "...", "accroche": "...", "style_suggere": "un id parmi : ${STYLES.map(s => s.id).join(", ")}"}
+Réponds en français.`;
+    let a;
+    try { a = await IA.json(consigne, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur], images }); }
+    catch (e) { a = await IA.json(consigne, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] }); }
+    S.source.analyse = a; sauver();
+    await proposer(true);
+  } catch (e) { toast(e.message, "err"); }
+  finally { P.enCours = false; await rendre(); }
+}
+
+async function proposer(interne = false) {
+  const m = S.source.mode;
+  if (m === "phrase" && !S.source.phrase.trim()) { toast("Écris d'abord ta phrase.", "err"); return; }
+  if (m === "lien" && !S.source.analyse && !interne) return analyserLien();
+  if (!IA.connecte()) { try { await IA.connecter(); } catch (e) { toast(e.message, "err"); return; } }
+  P.enCours = true; P.tache = "histoire"; P.message = "J'imagine 6 histoires pour toi…"; await rendre();
+  try {
+    let source = "";
+    if (m === "lien") source = `Recrée À TA FAÇON l'histoire de cette vidéo, dans LE MÊME STYLE (même ambiance, même rythme, même type d'accroche et de structure), mais avec de NOUVEAUX personnages, de nouveaux noms et une intrigue renouvelée. Ne copie rien mot pour mot.\nAnalyse de la vidéo : ${JSON.stringify(S.source.analyse)}`;
+    if (m === "phrase") source = `Imagine 6 histoires différentes à partir de cette idée de l'utilisateur : « ${S.source.phrase.trim()} ». Explore 6 angles vraiment différents (genres, tons, rebondissements).`;
+    if (m === "invente") source = `Invente 6 histoires originales et très captivantes${S.source.genres.length ? ", dans ces genres : " + S.source.genres.join(", ") : ", de genres variés"}.`;
+    const deja = S.propositions.map(h => h.titre).filter(Boolean);
+    const r = await IA.json(`Tu es un showrunner de séries vidéo courtes à succès sur les réseaux sociaux.
+${source}
+${deja.length ? "Évite ces histoires déjà proposées : " + deja.join(" ; ") : ""}
+Chaque histoire doit accrocher dès les 3 premières secondes, avoir des personnages forts et un rebondissement.
+Format : {"histoires": [{"titre": "...", "accroche": "une phrase choc", "resume": "3 à 4 phrases", "genre": "...", "ton": "...", "personnages": [{"nom": "...", "role": "..."}]}]} — exactement 6 histoires, en français.`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
+    const hs = (r.histoires || r).slice(0, 6);
+    if (!hs.length) throw new Error("Aucune histoire reçue, réessaie.");
+    S.propositions = hs; S.choix = -1;
+    if (S.source.analyse?.style_suggere && !S.style && STYLES.find(s => s.id === S.source.analyse.style_suggere)) S.style = S.source.analyse.style_suggere;
+    sauver();
+    toast("6 histoires t'attendent. Choisis ta préférée !", "ok");
+  } catch (e) { toast(e.message, "err"); }
+  finally { P.enCours = false; await rendre(); }
+}
+
+async function chargerApercus() {
+  for (const s of STYLES) {
+    if (P.apercus.has(s.id)) continue;
+    const b = await Store.fichier("apercu:" + s.id).catch(() => null);
+    if (b) P.apercus.set(s.id, URL.createObjectURL(b));
+  }
+  $$(".style-c").forEach(btn => { const u = P.apercus.get(btn.dataset.v); const v = btn.querySelector(".vis"); if (u && !v.querySelector("img")) v.innerHTML = `<img src="${u}" alt="">`; });
+}
+async function genererApercus() {
+  if (!(await confirmer("Créer 64 aperçus IA ?", "Je vais générer une image d'exemple pour chacun des 64 styles avec ChatGPT Images. Cela prend du temps et utilise ton crédit Puter. Les aperçus sont gardés pour toutes tes prochaines séries.", "Créer les aperçus"))) return;
+  if (!IA.connecte()) await IA.connecter();
+  P.enCours = true; await rendre();
+  let n = 0;
+  for (const s of STYLES) {
+    if (P.apercus.has(s.id)) continue;
+    try {
+      const b = await IA.image(`${s.prompt}. A young woman and a small fox walking on a hill at sunset, storytelling illustration, no text.`, { modele: "gpt-image-1", orientation: "portrait" });
+      const petit = await Media.ajuster(b, 320, 400, "image/jpeg");
+      await Store.mettreFichier("apercu:" + s.id, petit);
+      P.apercus.set(s.id, URL.createObjectURL(petit));
+      const btn = $(`.style-c[data-v="${s.id}"] .vis`); if (btn) btn.innerHTML = `<img src="${P.apercus.get(s.id)}" alt="">`;
+      n++;
+    } catch (e) { toast(s.nom + " : " + e.message, "err"); break; }
+  }
+  P.enCours = false; toast(n + " aperçus créés.", "ok"); await rendre();
+}
+
+/* ======================================================================
+   PRODUCTION AUTOMATIQUE
+   ====================================================================== */
+function contexte() {
+  const h = histoire() || {}, st = styleCourant(), l = langueCourante(), f = formatCourant();
+  return `HISTOIRE CHOISIE : ${h.titre} — ${h.accroche}\n${h.resume}\nPersonnages prévus : ${(h.personnages || []).map(p => p.nom + " (" + p.role + ")").join(", ")}
+LANGUE DES DIALOGUES : ${l.ia}
+STYLE VISUEL : ${st.nom} — ${st.prompt}
+FORMAT : ${f.id} (${orientation()})
+${S.source.analyse ? "INSPIRATION (même style, nouveaux personnages) : " + JSON.stringify(S.source.analyse) : ""}`;
+}
+
+async function ecrireScenario() {
+  const N = nbScenes(), sec = S.ia.secondes, l = langueCourante();
+  journal(`J'écris la bible de la série (${N} scènes de ${sec} s)…`);
+  const bible = await IA.json(`Tu es scénariste et directeur artistique d'une série vidéo courte.
+${contexte()}
+Durée totale visée : ${S.duree.s} secondes, découpée en EXACTEMENT ${N} scènes d'environ ${sec} secondes.
+Crée la bible : personnages principaux (2 à 5) avec une description physique TRÈS précise et constante (âge, visage, cheveux, morphologie, peau, signes distinctifs) et une tenue fixe, puis le plan des ${N} scènes.
+Pour "temps" : si la scène commence après une ellipse temporelle, écris le texte à afficher en ${l.ia} (ex. "1 week later"), sinon "".
+Format : {"titre": "...", "synopsis": "3 phrases en français", "personnages": [{"id": "p1", "nom": "...", "role": "...", "age": "...", "apparence": "description physique détaillée en anglais", "tenue": "tenue en anglais", "personnalite": "...", "voix": "type de voix en anglais"}], "plan": [{"n": 1, "resume": "en français", "temps": ""}]}`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
+  if (!bible.plan?.length || !bible.personnages?.length) throw new Error("Bible incomplète, réessaie.");
+  S.prod.bible = { titre: bible.titre, synopsis: bible.synopsis, plan: bible.plan };
+  S.prod.persos = bible.personnages.map(p => ({ ...p, id: p.id || uid(), img: "", etat: "attente" }));
+  sauver(); await rendreProd();
+  const scenes = [];
+  const lot = 8;
+  for (let a = 0; a < bible.plan.length; a += lot) {
+    if (P.pause) throw new Error("pause");
+    const morceau = bible.plan.slice(a, a + lot);
+    journal(`J'écris le détail des scènes ${a + 1} à ${a + morceau.length}…`);
+    const r = await IA.json(`Tu es scénariste et réalisateur. Écris le détail de ces scènes.
+${contexte()}
+PERSONNAGES : ${JSON.stringify(S.prod.persos.map(({ id, nom, role, apparence, tenue, voix }) => ({ id, nom, role, apparence, tenue, voix })))}
+SYNOPSIS : ${bible.synopsis}
+PLAN COMPLET : ${bible.plan.map(p => p.n + ". " + p.resume).join(" | ")}
+SCÈNES À DÉTAILLER : ${JSON.stringify(morceau)}
+Chaque scène dure environ ${sec} secondes : le dialogue doit tenir dans ce temps (maximum ${Math.round(sec * 2.4)} mots), naturel et percutant, en ${l.ia}. Une scène peut être sans dialogue ("").
+"transition" vers cette scène parmi : cut, fade, fadeblack, slide, zoom, flash, wipe, blur (fadeblack pour les ellipses temporelles).
+"prompt_image" (anglais) : description précise de l'image de référence de la scène : cadrage, décor, lumière, position et expression des personnages (cite-les par leur nom), sans texte.
+"prompt_video" (anglais) : mouvement de caméra, actions, expressions, sons d'ambiance, rythme sur ${sec} secondes.
+Format : {"scenes": [{"n": 1, "titre": "titre court en français", "decor": "en français", "personnages": ["p1"], "action": "en français", "locuteur": "id du personnage qui parle ou narrateur", "dialogue": "...", "emotion": "...", "transition": "fade", "temps": "", "prompt_image": "...", "prompt_video": "..."}]}`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
+    for (const s of (r.scenes || [])) scenes.push(s);
+    S.prod.scenes = scenes.map((s, k) => versScene(s, k, bible.plan));
+    sauver(); await rendreProd();
+  }
+  journal(`Scénario terminé : ${S.prod.scenes.length} scènes.`);
+}
+function versScene(s, k, plan) {
+  return {
+    id: uid(), n: k + 1, titre: s.titre || "", decor: s.decor || "", persos: s.personnages || [], action: s.action || "",
+    locuteur: s.locuteur || "", dialogue: s.dialogue || "", emotion: s.emotion || "", transition: TRANSITIONS.some(t => t.id === s.transition) ? s.transition : (k ? "fade" : "cut"),
+    temps: s.temps || plan?.[k]?.temps || "", promptImage: s.prompt_image || s.action || "", promptVideo: s.prompt_video || s.action || "",
+    img: "", vid: "", local: false, imgEtat: "attente", vidEtat: "attente", valide: false, consigne: ""
+  };
+}
+
+function descPersos(ids) {
+  const ps = S.prod.persos.filter(p => !ids || !ids.length || ids.includes(p.id) || ids.includes(p.nom));
+  return ps.map(p => `${p.nom}: ${p.apparence}; wearing ${p.tenue}`).join(" | ");
+}
+async function genPerso(p) {
+  p.etat = "encours"; p.err = ""; await rendrePerso(p);
+  journal(`Je crée le personnage ${p.nom}…`);
+  try {
+    const st = styleCourant();
+    const b = await IA.image(`${st.prompt}. Character reference sheet of ${p.nom}, ${p.age || ""}: ${p.apparence}. Wearing ${p.tenue}. Full body standing pose and expressive face close-up, plain neutral background, consistent character design, cinematic lighting. No text, no watermark.`, { modele: S.ia.image, orientation: "portrait" });
+    if (p.img) await Store.supprimerFichier(p.img);
+    p.img = await poserFichier("perso", b); p.etat = "ok";
+    journal(`${p.nom} est prêt(e).`);
+  } catch (e) { p.etat = "erreur"; p.err = e.message; journal(`⚠ ${p.nom} : ${e.message}`); }
+  sauver(); await rendrePerso(p); await rendrePhases();
+}
+async function genImage(s) {
+  s.imgEtat = "encours"; s.imgErr = ""; await rendreScene(s);
+  journal(`J'imagine l'image de référence de la scène ${s.n}…`);
+  try {
+    const st = styleCourant();
+    const refP = S.prod.persos.find(p => s.persos.includes(p.id) && p.img);
+    const ref = refP ? await Store.fichier(refP.img) : null;
+    const b = await IA.image(`${st.prompt}. ${s.promptImage}. Characters (keep exactly the same look): ${descPersos(s.persos)}. Setting: ${s.decor}. ${orientation()} ${S.format} composition, cinematic framing. No text, no letters, no watermark, no subtitles.`, { modele: S.ia.image, orientation: orientation(), ref });
+    if (s.img) await Store.supprimerFichier(s.img);
+    s.img = await poserFichier("image", b); s.imgEtat = "ok"; s.valide = false;
+    journal(`Image de la scène ${s.n} prête.`);
+  } catch (e) { s.imgEtat = "erreur"; s.imgErr = e.message; journal(`⚠ Image scène ${s.n} : ${e.message}`); }
+  sauver(); await rendreScene(s); await rendrePhases();
+}
+async function genVideo(s) {
+  if (!s.img) return;
+  if (S.ia.video === "local") { s.local = true; s.vidEtat = "ok"; sauver(); await rendreScene(s); await rendrePhases(); return; }
+  s.vidEtat = "encours"; s.vidErr = ""; await rendreScene(s);
+  journal(`Je tourne la vidéo de la scène ${s.n} (Sora)…`);
+  try {
+    const l = langueCourante(), st = styleCourant();
+    const loc = S.prod.persos.find(p => p.id === s.locuteur);
+    const parole = s.dialogue ? `${loc ? loc.nom + " (" + (loc.voix || "natural voice") + ")" : "A narrator"} says in ${l.ia}, clearly and naturally: "${s.dialogue}"` : "No dialogue, only ambient sound.";
+    const [w, h] = tailleVideo().split("x").map(Number);
+    const ref = await Media.ajuster(await Store.fichier(s.img), w, h);
+    const r = await IA.video(`${s.promptVideo}. ${parole} Visual style: ${st.prompt}. Start exactly from the reference image and keep the characters identical: ${descPersos(s.persos)}. No subtitles, no on-screen text.`, { modele: S.ia.video, secondes: S.ia.secondes, taille: tailleVideo(), ref });
+    if (s.vid) await Store.supprimerFichier(s.vid);
+    s.vid = await poserFichier("video", r.blob); s.local = false; s.vidEtat = "ok"; s.valide = false; s.mt = null; s.transcription = "";
+    journal(`Vidéo de la scène ${s.n} prête (${r.mode}).`);
+  } catch (e) { s.vidEtat = "erreur"; s.vidErr = e.message; journal(`⚠ Vidéo scène ${s.n} : ${e.message}`); }
+  sauver(); await rendreScene(s); await rendrePhases();
+}
+async function groupe(liste, n, fn) {
+  const q = [...liste];
+  await Promise.all(Array.from({ length: n }, async () => { while (q.length && !P.pause) await fn(q.shift()); }));
+}
+async function pilote() {
+  if (P.enCours) return;
+  if (!IA.connecte()) { try { await IA.connecter(); } catch (e) { toast(e.message, "err"); return; } }
+  P.enCours = true; P.pause = false; S.prod.lance = true; sauver();
+  await rendreProd();
+  try {
+    if (!S.prod.scenes.length) await ecrireScenario();
+    if (P.pause) return;
+    journal("Je crée les personnages…");
+    await groupe(S.prod.persos.filter(p => !p.img), 2, genPerso);
+    if (P.pause) return;
+    journal("Je crée les images de référence des scènes…");
+    await groupe(S.prod.scenes.filter(s => !s.img), 2, genImage);
+    if (P.pause) return;
+    journal("Je passe aux vidéos des scènes…");
+    await groupe(S.prod.scenes.filter(s => s.img && !s.vid && !s.local), 2, genVideo);
+    if (!P.pause) {
+      const err = S.prod.scenes.filter(s => !s.img || !(s.vid || s.local)).length;
+      journal(err ? `Terminé avec ${err} scène(s) à reprendre (bouton ↻ ou « Animer l'image »).` : "Tout est généré ! Vérifie chaque scène et valide-la.");
+      toast(err ? "Production terminée : quelques scènes sont à reprendre." : "Production terminée : à toi de vérifier et valider !", err ? "" : "ok");
+    }
+  } catch (e) { if (e.message !== "pause") { journal("⚠ " + e.message); toast(e.message, "err"); } }
+  finally { P.enCours = false; if (P.pause) journal("En pause. Clique sur « Reprendre » pour continuer."); sauver(); await rendreProd(); }
+}
+async function rendreProd() { if (ETAPES[S.etape].id === "production") await rendre(); }
+async function rendreScene(s) {
+  if (ETAPES[S.etape].id !== "production") return;
+  const el = $("#sc-" + s.id);
+  if (!el) return rendre();
+  await precharger();
+  const k = S.prod.scenes.indexOf(s);
+  const ouvert = el.querySelector("details")?.open;
+  if (el.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
+  el.outerHTML = vueScene(s, k, formatCourant());
+  if (ouvert) $("#sc-" + s.id + " details").open = true;
+  majPied();
+}
+async function rendrePerso(p) {
+  if (ETAPES[S.etape].id !== "production") return;
+  const el = $("#pe-" + p.id);
+  if (!el) return rendre();
+  if (el.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
+  await precharger();
+  el.outerHTML = vuePerso(p, S.prod.persos.indexOf(p));
+}
+async function rendrePhases() {
+  if (ETAPES[S.etape].id !== "production") return;
+  const tmp = document.createElement("div"); tmp.innerHTML = VUES.production();
+  const n = tmp.querySelector(".pipeline"), o = $(".pipeline");
+  if (n && o) o.replaceWith(n);
+  majPied();
+}
+
+async function appliquerConsigne(k, cible) {
+  const s = S.prod.scenes[k];
+  if (!s.consigne?.trim()) { toast("Écris d'abord ce que tu veux changer.", "err"); return; }
+  if (!IA.connecte()) await IA.connecter();
+  toast("Je réécris le prompt…");
+  try {
+    const champ = cible === "img" ? "promptImage" : "promptVideo";
+    const r = await IA.json(`Voici le prompt ${cible === "img" ? "d'image" : "de vidéo"} d'une scène : "${s[champ]}".
+Dialogue actuel : "${s.dialogue}".
+L'utilisateur veut ce changement : "${s.consigne}".
+Réécris le prompt en anglais en appliquant précisément ce changement et en gardant tout le reste identique. Si le changement concerne le dialogue, réécris aussi le dialogue en ${langueCourante().ia}.
+Format : {"prompt": "...", "dialogue": "..."}`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
+    if (r.prompt) s[champ] = r.prompt;
+    if (typeof r.dialogue === "string" && r.dialogue.trim()) s.dialogue = r.dialogue;
+    s.consigne = ""; sauver();
+    if (cible === "img") { await genImage(s); if (s.img && (s.vid || s.local)) toast("Image refaite. Pense à refaire la vidéo pour qu'elle suive la nouvelle image.", ""); }
+    else await genVideo(s);
+  } catch (e) { toast(e.message, "err"); }
+}
+
+/* ======================================================================
+   MONTAGE
+   ====================================================================== */
+async function analyserScenes(maj) {
+  const sc = S.prod.scenes;
+  for (let k = 0; k < sc.length; k++) {
+    const s = sc[k];
+    const cle = s.local ? s.img : s.vid;
+    if (!cle) continue;
+    if (s.mt && s.mt.cle === cle && s.mt.parole !== undefined && !maj) continue;
+    const st = $("#stats-montage"); if (st) st.innerHTML = `<div class="attente"><div class="spin"></div>J'analyse la scène ${k + 1} / ${sc.length} (silences et blancs)…</div>`;
+    if (s.local) { s.mt = { cle, duree: S.ia.secondes, parole: null, brut: null }; continue; }
+    const blob = await Store.fichier(cle);
+    const r = await Montage.rms(cle, blob);
+    let duree = r?.duree;
+    if (!duree) { try { const v = await Media.videoEl(URLS.get(cle) || await url(cle)); duree = v.duration; } catch (e) { duree = S.ia.secondes; } }
+    s.mt = { cle, duree, parole: r ? Montage.activite(r, S.montage.sensibilite) : null };
+  }
+  sauver();
+}
+function scenesMontage() {
+  return S.prod.scenes.filter(s => s.mt && (s.vid || s.local) && s.img).map(s => {
+    const duree = s.mt.duree;
+    const segs = s.local ? [[0, duree]] : Montage.segments(duree, s.mt.parole, { couper: S.montage.couper, pauseMax: S.montage.pauseMax });
+    return {
+      id: s.id, type: s.local ? "image" : "video", url: URLS.get(s.local ? s.img : s.vid), duree, segs,
+      parole: s.mt.parole, texte: S.st.source === "audio" && s.transcription ? s.transcription : s.dialogue, transition: s.transition
+    };
+  });
+}
+function timeline() {
+  const ms = scenesMontage();
+  const sur = S.textes.map(o => ({ ...o, scene: ms.findIndex(m => m.id === o.sceneId) })).filter(o => o.scene >= 0);
+  return { tl: Montage.construire(ms, { dureeTrans: S.montage.dureeTrans, motsParBloc: S.st.mots || 3, surcouches: sur }), ms };
+}
+function stOptions() { return { ...S.st, actif: S.st.actif === true }; }
+
+async function monterLecteur(avecStats) {
+  const c = $("#toile"); if (!c || P.rendu) return;
+  if (P.lecteur) P.lecteur.arreter();
+  const L = new Lecteur(c); P.lecteur = L; L.son = !P.muet;
+  const d = dimensions(540); L.taille(d.w, d.h);
+  const g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, d.w, d.h);
+  await analyserScenes(false);
+  if (P.lecteur !== L || P.rendu) return;
+  await rechargerTimeline(avecStats);
+  const cur = $("#curseur");
+  cur.addEventListener("input", () => { if (L.enCours) L.arreter(); majLecture(false); L.apercu(+cur.value); });
+  L.surTemps = T => { P.T = T; if (document.activeElement !== cur) cur.value = T; $("#temps").textContent = fmt(T) + " / " + fmt(L.tl.total); };
+  await L.apercu(Math.min(P.T || 0.8, Math.max(0, L.tl.total - 0.1)));
+}
+async function rechargerTimeline(avecStats) {
+  const L = P.lecteur; if (!L || P.rendu) return;
+  const { tl, ms } = timeline();
+  L.charger(tl, stOptions());
+  P.totalMontage = tl.total;
+  const cur = $("#curseur"); if (cur) { cur.max = tl.total; }
+  const t = $("#temps"); if (t) t.textContent = fmt(P.T) + " / " + fmt(tl.total);
+  if (avecStats) {
+    const brut = ms.reduce((s, m) => s + m.duree, 0);
+    const garde = ms.reduce((s, m) => s + m.segs.reduce((a, [x, y]) => a + y - x, 0), 0);
+    const nbCoupes = ms.reduce((s, m) => s + Math.max(0, m.segs.length - 1), 0);
+    const st = $("#stats-montage");
+    if (st) st.innerHTML = `<div class="resume"><div><small>Rushes</small><b>${fmt(brut)}</b></div><div><small>Montée</small><b>${fmt(tl.total)}</b></div><div><small>Blancs coupés</small><b>${fmt(Math.max(0, brut - garde))}</b></div><div><small>Coupes internes</small><b>${nbCoupes}</b></div></div>${ms.length < S.prod.scenes.length ? `<p class="petit" style="margin-top:10px">⚠ ${S.prod.scenes.length - ms.length} scène(s) sans média ignorée(s).</p>` : ""}`;
+    const fm = $("#frise-montage");
+    if (fm) fm.innerHTML = ms.map((m, k) => {
+      const s = S.prod.scenes.find(x => x.id === m.id);
+      const g2 = m.segs.reduce((a, [x, y]) => a + y - x, 0);
+      return (k ? `<span class="trans-m"><select data-trans="${m.id}" title="Transition">${TRANSITIONS.map(t => `<option value="${t.id}" ${s.transition === t.id ? "selected" : ""}>${t.nom}</option>`).join("")}</select></span>` : "") +
+        `<span class="bloc-m ${m.segs.length > 1 ? "coupe" : ""}" data-a="voir-scene" data-id="${m.id}" style="min-width:${Math.max(70, g2 * 9)}px"><b>Scène ${S.prod.scenes.indexOf(s) + 1}</b>${fmt(g2)}${m.segs.length > 1 ? " · " + (m.segs.length - 1) + " coupe(s)" : ""}</span>`;
+    }).join("");
+  }
+  if (!L.enCours) await L.apercu(Math.min(P.T || 0, Math.max(0, tl.total - 0.05)));
+}
+function majLecture(on) { const b = $("#b-lecture"); if (b) b.textContent = on ? "❚❚" : "▶"; }
+
+async function transitionsAuto() {
+  const sc = S.prod.scenes;
+  try {
+    if (!IA.connecte()) await IA.connecter();
+    toast("Je choisis les transitions selon le rythme de l'histoire…");
+    const r = await IA.json(`Tu es monteur vidéo. Pour chaque scène (sauf la première), choisis la meilleure transition d'entrée parmi : cut, fade, fadeblack, slide, zoom, flash, wipe, blur. Règles : fadeblack pour les ellipses temporelles, cut pour les dialogues qui s'enchaînent, flash pour les révélations, fade pour les émotions, slide/wipe pour les changements de lieu, zoom pour l'intensité.
+Scènes : ${JSON.stringify(sc.map((s, k) => ({ n: k + 1, titre: s.titre, decor: s.decor, temps: s.temps, emotion: s.emotion })))}
+Format : {"transitions": ["cut", "fade", ...]} (une par scène, la première = "cut")`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
+    (r.transitions || []).forEach((t, k) => { if (sc[k] && TRANSITIONS.some(x => x.id === t)) sc[k].transition = t; });
+  } catch (e) {
+    sc.forEach((s, k) => { s.transition = k === 0 ? "cut" : s.temps ? "fadeblack" : s.decor !== sc[k - 1].decor ? "fade" : "cut"; });
+  }
+  sauver(); await rechargerTimeline(true); toast("Transitions posées.", "ok");
+}
+
+async function transcrireTout() {
+  if (!IA.connecte()) await IA.connecter();
+  let n = 0;
+  for (const s of S.prod.scenes) {
+    if (s.local || !s.vid || s.transcription) continue;
+    toast(`Transcription de la scène ${s.n}…`, "", 2000);
+    const t = await IA.transcrire(await Store.fichier(s.vid));
+    if (t) { s.transcription = t; n++; }
+  }
+  sauver();
+  if (!n && !S.prod.scenes.some(s => s.transcription)) { toast("La transcription n'est pas disponible : j'utilise les dialogues du scénario.", "err"); S.st.source = "script"; }
+  else toast("Audio transcrit.", "ok");
+}
+
+/* ======================================================================
+   TITRES ET COUVERTURES
+   ====================================================================== */
+async function genererTitres() {
+  if (!IA.connecte()) { try { await IA.connecter(); } catch (e) { toast(e.message, "err"); return; } }
+  P.enCours = true; P.tache = "titres"; await rendre();
+  try {
+    const r = await IA.json(`Propose 3 titres très accrocheurs pour cette série vidéo, en ${langueCourante().ia}, courts (2 à 6 mots), mémorables, qui donnent envie de cliquer.
+${contexte()}
+Synopsis : ${S.prod.bible?.synopsis || ""}
+${S.titres.length ? "Évite : " + S.titres.map(t => t.titre).join(" ; ") : ""}
+Format : {"titres": [{"titre": "...", "accroche": "pourquoi ce titre marche, en français"}]}`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
+    S.titres = (r.titres || []).slice(0, 3);
+    sauver();
+  } catch (e) { toast(e.message, "err"); }
+  finally { P.enCours = false; await rendre(); }
+}
+async function genCouverture(k) {
+  S.couvs[k] = { ...(S.couvs[k] || {}), etat: "encours", err: "" };
+  if (ETAPES[S.etape].id === "couverture") await rendre();
+  const variantes = ["a dramatic close-up portrait of the main character, intense emotion", "a wide cinematic scene with the main characters together in the key location", "a bold symbolic minimalist composition hinting at the mystery of the story"];
+  try {
+    const st = styleCourant();
+    const prompt = `Vertical 3:4 cover art / key art poster for a video series. The title "${S.titre}" is written in large, elegant, perfectly spelled typography, fully inside the central area with generous margins. ${st.prompt}. ${variantes[k]}. Characters: ${descPersos()}. Story: ${S.prod.bible?.synopsis || histoire()?.resume || ""}. Premium streaming platform quality, striking colors, strong contrast. Only the title as text, no other words.`;
+    let b;
+    try { b = await IA.image(prompt, { modele: "gpt-image-1", orientation: "portrait" }); }
+    catch (e) { if (S.ia.image === "gpt-image-1") throw e; b = await IA.image(prompt, { modele: S.ia.image, orientation: "portrait" }); }
+    const c = await Media.ajuster(b, 1152, 1536);
+    if (S.couvs[k].img) await Store.supprimerFichier(S.couvs[k].img);
+    S.couvs[k] = { img: await poserFichier("couverture", c), etat: "ok" };
+  } catch (e) { S.couvs[k] = { ...S.couvs[k], etat: "erreur", err: e.message }; }
+  sauver();
+  if (ETAPES[S.etape].id === "couverture") await rendre();
+}
+async function genererCouvertures() {
+  if (!IA.connecte()) { try { await IA.connecter(); } catch (e) { toast(e.message, "err"); return; } }
+  P.enCours = true;
+  S.couvs = [0, 1, 2].map(k => S.couvs[k] || {}); S.couvChoisie = -1;
+  await Promise.all([0, 1, 2].map(genCouverture));
+  P.enCours = false; await rendre();
+}
+
+/* ======================================================================
+   EXPORT
+   ====================================================================== */
+function nomFichier(s) { return (s || "ma-serie").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, " ").slice(0, 80) || "ma-serie"; }
+function srt(tl) {
+  const t = x => { const ms = Math.round(x * 1000); const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60; return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms % 1000).padStart(3, "0")}`; };
+  return tl.blocs.map((b, i) => `${i + 1}\n${t(b.s)} --> ${t(b.e)}\n${b.mots.map(m => m.w).join(" ")}\n`).join("\n");
+}
+async function ecrire(dossier, nom, blob) {
+  if (dossier) {
+    const f = await dossier.getFileHandle(nom, { create: true });
+    const w = await f.createWritable(); await w.write(blob); await w.close();
+  } else {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nom; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    await pause(400);
+  }
+}
+async function choisirDossier() {
+  try { P.dossier = await window.showDirectoryPicker({ mode: "readwrite", id: "annie-studio", startIn: "videos" }); toast("Dossier choisi : " + P.dossier.name, "ok"); await rendre(); }
+  catch (e) { if (e.name !== "AbortError") toast("Impossible d'ouvrir ce dossier : " + e.message, "err"); }
+}
+async function rendu() {
+  if (P.rendu) return;
+  if ("showDirectoryPicker" in window && !P.dossier) { await choisirDossier(); if (!P.dossier) return; }
+  P.optRushes = $("#opt-rushes")?.checked; P.optSrt = $("#opt-srt")?.checked;
+  P.rendu = true;
+  if (S.export.video) { S.export.video = ""; await rendre(); }
+  const c = $("#toile"); if (!c) { P.rendu = false; return; }
+  await analyserScenes(false);
+  const { tl } = timeline();
+  if (!tl.items.length) { P.rendu = false; toast("Aucune scène à monter.", "err"); return; }
+  const d = dimensions(resCourante().court);
+  if (P.lecteur) P.lecteur.arreter();
+  const L = new Lecteur(c); P.lecteur = L; L.son = !P.muet;
+  L.taille(d.w, d.h); L.charger(tl, stOptions());
+  majLecture(true);
+  const prog = $("#rendu-prog"), info = $("#rendu-info");
+  L.surTemps = T => { if (prog) prog.style.width = (T / tl.total * 100).toFixed(1) + "%"; if (info) info.textContent = `Montage en cours… ${fmt(T)} / ${fmt(tl.total)} — garde l'onglet ouvert.`; };
+  const debit = { 720: 6e6, 1080: 12e6, 1440: 20e6, 2160: 40e6 }[resCourante().court] || 10e6;
+  let video;
+  try {
+    video = await L.jouer(0, { enregistrer: true, fps: 30, debit });
+  } catch (e) { P.rendu = false; toast("Le rendu a échoué : " + e.message, "err"); return; }
+  const ext = video.type.includes("mp4") ? "mp4" : "webm";
+  const base = nomFichier(S.titre);
+  const fichiers = [];
+  try {
+    info.textContent = "Enregistrement des fichiers…";
+    await ecrire(P.dossier, `${base}.${ext}`, video); fichiers.push(`${base}.${ext}`);
+    const couv = S.couvs[S.couvChoisie]?.img ? await Store.fichier(S.couvs[S.couvChoisie].img) : null;
+    if (couv) { await ecrire(P.dossier, `${base} - couverture.png`, couv); fichiers.push(`${base} - couverture.png`); }
+    if (P.optSrt && S.st.actif && tl.blocs.length) { await ecrire(P.dossier, `${base}.srt`, new Blob([srt(tl)], { type: "text/plain" })); fichiers.push(`${base}.srt`); }
+    if (P.optRushes) {
+      let dr = P.dossier ? await P.dossier.getDirectoryHandle(base + " - rushes", { create: true }) : null;
+      for (const p of S.prod.persos) if (p.img) await ecrire(dr, `personnage - ${nomFichier(p.nom)}.png`, await Store.fichier(p.img));
+      for (const [k, s] of S.prod.scenes.entries()) {
+        const n = String(k + 1).padStart(2, "0");
+        if (s.img) await ecrire(dr, `scene ${n} - reference.png`, await Store.fichier(s.img));
+        if (s.vid && !s.local) { const b = await Store.fichier(s.vid); await ecrire(dr, `scene ${n} - clip.${(b.type || "").includes("webm") ? "webm" : "mp4"}`, b); }
+      }
+      fichiers.push(base + " - rushes/");
+    }
+    S.export.video = await poserFichier("final", video);
+    S.export.fait = true; S.export.fichiers = fichiers; S.export.ext = ext;
+    sauver(true);
+    toast("🎉 Vidéo et couverture enregistrées" + (P.dossier ? " dans « " + P.dossier.name + " »" : " (téléchargements)") + ".", "ok", 7000);
+  } catch (e) { toast("Enregistrement impossible : " + e.message, "err"); }
+  finally { P.rendu = false; await rendre(); }
+}
+
+/* ======================================================================
+   SÉRIES, RÉGLAGES
+   ====================================================================== */
+async function ouvrirSeries() {
+  const liste = await Store.listeProjets().catch(() => []);
+  const vignettes = await Promise.all(liste.map(async p => { const cle = p.couvs?.[p.couvChoisie]?.img || p.prod?.persos?.find(x => x.img)?.img || p.prod?.scenes?.find(x => x.img)?.img; return cle ? await url(cle) : ""; }));
+  fenetre(`<div class="tiroir-tete"><h2>Mes séries</h2><button class="btn rond" data-a="fermer" aria-label="Fermer">✕</button></div>
+    ${liste.length ? liste.map((p, i) => `<div class="serie"><div class="mini-v">${vignettes[i] ? `<img src="${vignettes[i]}" alt="">` : ""}</div><div class="t"><b>${esc(p.titre || p.propositions?.[p.choix]?.titre || "Série sans titre")}</b><span class="petit">Étape ${p.etape + 1} · ${ETAPES[p.etape]?.nom} · ${new Date(p.majLe).toLocaleString("fr-FR")}</span></div>
+      ${p.id === S.id ? `<span class="statut ok">En cours</span>` : `<button class="btn mini" data-a="ouvrir-serie" data-id="${p.id}">Ouvrir</button>`}<button class="btn mini danger" data-a="suppr-serie" data-id="${p.id}" aria-label="Supprimer">✕</button></div>`).join("") : `<p class="sous">Aucune série pour l'instant.</p>`}`, { tiroir: true });
+}
+function ouvrirReglages() {
+  const ia = S.ia;
+  fenetre(`<div class="tiroir-tete"><h2>Réglages des IA</h2><button class="btn rond" data-a="fermer" aria-label="Fermer">✕</button></div>
+    <div class="pile">
+      <div class="ligne"><button class="btn ${IA.connecte() ? "ok" : ""}" data-a="connexion">${IA.connecte() ? "✓ Connecté à Puter" : "Se connecter à Puter"}</button><span class="petit">Puter donne accès à Claude, ChatGPT et Grok.</span></div>
+      <h3>Écriture (histoires, scénario, titres)</h3>
+      <div class="moteurs">${Object.entries(MOTEURS_TEXTE).map(([k, m]) => `<button class="choix moteur ${ia.moteur === k ? "sel" : ""}" data-a="moteur" data-v="${k}"><b>${m.nom}</b><small>${m.sous}</small></button>`).join("")}</div>
+      <label class="ch">Modèle précis (facultatif) — sinon : ${esc(MOTEURS_TEXTE[ia.moteur].modeles[0])}
+        <input type="text" data-champ="ia.modeles.${ia.moteur}" value="${esc(ia.modeles[ia.moteur] || "")}" placeholder="${esc(MOTEURS_TEXTE[ia.moteur].modeles[0])}"></label>
+      <h3>Images (personnages, références)</h3>
+      <select data-champ="ia.image">${MODELES_IMAGE.map(m => `<option value="${m.id}" ${ia.image === m.id ? "selected" : ""}>${m.nom}</option>`).join("")}</select>
+      <h3>Vidéos des scènes</h3>
+      <select data-champ="ia.video" data-rendre-reglages>${MODELES_VIDEO.map(m => `<option value="${m.id}" ${ia.video === m.id ? "selected" : ""}>${m.nom}</option>`).join("")}</select>
+      <label class="ch">Durée d'une scène
+        <select data-champ="ia.secondes" data-nombre>${(MODELES_VIDEO.find(m => m.id === ia.video)?.durees || [8]).map(d => `<option value="${d}" ${ia.secondes === d ? "selected" : ""}>${d} secondes</option>`).join("")}</select></label>
+      <p class="petit">🚫 Grok Imagine n'est jamais utilisé : Grok ne sert qu'à l'écriture. Les couvertures sont toujours demandées à ChatGPT Images.</p>
+    </div>`);
+}
+
+/* ======================================================================
+   ÉVÉNEMENTS
+   ====================================================================== */
+const A = {
+  aller: el => aller(+el.dataset.i),
+  fermer: () => fermer(),
+  moteur: el => { S.ia.moteur = el.dataset.v; sauver(); $$(".moteur").forEach(b => b.classList.toggle("sel", b.dataset.v === S.ia.moteur)); if ($(".fenetre")) ouvrirReglages(); },
+  connexion: async () => { try { await IA.connecter(); toast("Connecté aux IA ✓", "ok"); } catch (e) { toast(e.message, "err"); } if ($(".fenetre")) ouvrirReglages(); await rendre(); },
+  mode: async el => { S.source.mode = el.dataset.v; sauver(); await rendre(); },
+  genre: async el => { const g = el.dataset.v, l = S.source.genres; l.includes(g) ? l.splice(l.indexOf(g), 1) : l.push(g); sauver(); el.classList.toggle("sel"); },
+  analyser: () => analyserLien(),
+  proposer: () => proposer(),
+  choisir: async el => { S.choix = +el.dataset.i; sauver(); $$(".histoire").forEach((b, k) => b.classList.toggle("sel", k === S.choix)); majPied(); $("#projet-nom").textContent = histoire().titre; },
+  pose: async el => {
+    const ch = el.dataset.champ;
+    const avant = S[ch];
+    S[ch] = el.dataset.v;
+    if (ch === "format" && avant && avant !== S.format && S.prod.scenes.some(s => s.img)) toast("Format changé : refais les images et vidéos concernées en production si besoin.");
+    sauver(); $$(`[data-a=pose][data-champ="${ch}"]`).forEach(b => b.classList.toggle("sel", b.dataset.v === S[ch])); majPied();
+  },
+  duree: el => { S.duree.s = +el.dataset.v; S.duree.brut = DUREES_RAPIDES.find(d => d.s === S.duree.s)?.nom || String(S.duree.s); sauver(); rendre(); },
+  apercus: () => genererApercus(),
+  pilote: () => pilote(),
+  pause: () => { P.pause = true; journal("Pause demandée : je termine la tâche en cours…"); toast("Pause : je termine la tâche en cours puis je m'arrête."); },
+  reecrire: async () => {
+    if (!(await confirmer("Réécrire le scénario ?", "Les scènes, personnages et médias actuels seront remplacés par une nouvelle version.", "Réécrire"))) return;
+    S.prod = { lance: false, bible: null, persos: [], scenes: [] }; sauver(); await rendre(); pilote();
+  },
+  "tout-valider": async () => { let n = 0; S.prod.scenes.forEach(s => { if (s.img && (s.vid || s.local)) { s.valide = true; n++; } }); sauver(); await rendre(); toast(n + " scène(s) validée(s)."); },
+  valider: async el => { const s = S.prod.scenes[+el.dataset.i]; s.valide = !s.valide; sauver(); await rendreScene(s); },
+  "perso-refaire": async el => { if (!IA.connecte()) await IA.connecter(); const p = S.prod.persos[+el.dataset.i]; await genPerso(p); toast("Pense à refaire les images des scènes où " + p.nom + " apparaît, si son look a changé."); },
+  "img-refaire": async el => { if (!IA.connecte()) await IA.connecter(); genImage(S.prod.scenes[+el.dataset.i]); },
+  "vid-refaire": async el => { if (!IA.connecte()) await IA.connecter(); const s = S.prod.scenes[+el.dataset.i]; if (S.ia.video === "local") { toast("Le modèle vidéo est « Animation locale ». Choisis Sora dans ⚙ Réglages pour une vraie vidéo IA."); } genVideo(s); },
+  "vid-local": async el => { const s = S.prod.scenes[+el.dataset.i]; s.local = true; s.vidEtat = "ok"; s.valide = false; s.mt = null; sauver(); await rendreScene(s); await rendrePhases(); },
+  consigne: el => appliquerConsigne(+el.dataset.i, el.dataset.cible),
+  lecture: async () => {
+    const L = P.lecteur; if (!L) return;
+    if (L.enCours) { L.arreter(); majLecture(false); return; }
+    let depuis = P.T >= L.tl.total - 0.2 ? 0 : P.T;
+    majLecture(true);
+    await L.jouer(depuis, { surFin: () => majLecture(false) });
+  },
+  son: el => { P.muet = !P.muet; if (P.lecteur) { P.lecteur.son = !P.muet; if (P.lecteur.maitre) P.lecteur.maitre.gain.value = P.muet ? 0 : 1; } el.textContent = P.muet ? "🔇" : "🔊"; },
+  "trans-auto": () => transitionsAuto(),
+  "voir-scene": el => { const L = P.lecteur; if (!L) return; const k = scenesMontage().findIndex(m => m.id === el.dataset.id); const it = L.tl.items.find(x => x.scene === k); if (it) { L.arreter(); majLecture(false); L.apercu(it.start + (it.trans.dur || 0) + 0.05); } },
+  "st-actif": async el => { S.st.actif = el.dataset.v === "1"; sauver(); await rendre(); },
+  "st-modele": async el => { const keep = { actif: S.st.actif, source: S.st.source }; S.st = { ...stModele(el.dataset.v), modele: el.dataset.v, ...keep }; sauver(); await rendre(); },
+  st: async el => { const k = el.dataset.k; let v = el.dataset.v; if (v === "true" || v === "false") v = v === "true"; S.st[k] = v; sauver(); await rendre(); },
+  "st-palette": async el => { const [a, b] = el.dataset.v.split(","); S.st.couleur = a; S.st.accent = b; sauver(); await rendre(); },
+  "st-source": async el => { S.st.source = el.dataset.v; if (S.st.source === "audio") await transcrireTout(); sauver(); await rendre(); },
+  "tex-pos": el => { P.texPos = el.dataset.v; $$("#texte-pos .chip").forEach(b => b.classList.toggle("sel", b === el)); },
+  "texte-preset": el => ajouterTexte(el.dataset.v),
+  "texte-perso": () => { const v = $("#texte-perso").value.trim(); if (v) ajouterTexte(v); },
+  "texte-sug": el => ajouterTexte(el.dataset.v, el.dataset.id, "titre"),
+  "texte-suppr": async el => { S.textes = S.textes.filter(o => o.id !== el.dataset.id); sauver(); await rendre(); },
+  "texte-voir": el => { const o = S.textes.find(x => x.id === el.dataset.id); const L = P.lecteur; const t = L?.tl.textes.find(x => x.id === o?.id); if (t) { L.arreter(); majLecture(false); L.apercu(t.s + 0.9); } },
+  titre: el => { S.titre = el.dataset.v; const c = $("#titre-perso"); if (c) c.value = ""; sauver(); $$(".titre-c").forEach(b => b.classList.toggle("sel", b.dataset.v === S.titre)); majPied(); $("#projet-nom").textContent = S.titre; },
+  titres: () => genererTitres(),
+  couv: el => { S.couvChoisie = +el.dataset.i; sauver(); $$(".couv").forEach((b, k) => b.classList.toggle("sel", k === S.couvChoisie)); majPied(); },
+  "couv-refaire": async el => { if (!IA.connecte()) await IA.connecter(); genCouverture(+el.dataset.i); },
+  couvs: () => genererCouvertures(),
+  dossier: () => choisirDossier(),
+  rendu: () => rendu(),
+  retelecharger: async () => { const b = await Store.fichier(S.export.video); if (b) await ecrire(null, nomFichier(S.titre) + "." + (S.export.ext || "webm"), b); const c = S.couvs[S.couvChoisie]?.img; if (c) await ecrire(null, nomFichier(S.titre) + " - couverture.png", await Store.fichier(c)); },
+  "ouvrir-serie": async el => { const p = await Store.chargerProjet(el.dataset.id); if (!p) return; fermer(); if (P.lecteur) P.lecteur.arreter(); S = reparer(p); await Store.definirCourant(S.id); P.journal = []; await rendre({ defiler: true }); toast("Série ouverte."); },
+  "suppr-serie": async el => {
+    const id = el.dataset.id;
+    if (!(await confirmer("Supprimer cette série ?", "Tous ses fichiers (images, vidéos) seront effacés de ce navigateur. Les fichiers déjà enregistrés dans tes dossiers ne sont pas touchés.", "Supprimer"))) return;
+    await Store.supprimerProjet(id);
+    if (id === S.id) { S = nouveauProjet(S.autorise); sauver(true); await rendre(); }
+    ouvrirSeries();
+  }
+};
+
+async function ajouterTexte(texte, sceneId, style) {
+  const sc = sceneId || $("#texte-scene")?.value || S.prod.scenes[0]?.id;
+  if (!sc) return;
+  const o = { id: uid(), sceneId: sc, texte, style: style || $("#texte-style")?.value || "titre", pos: P.texPos || "centre", dur: 2.8 };
+  S.textes.push(o);
+  P.sceneTexte = sc;
+  const s = S.prod.scenes.find(x => x.id === sc);
+  if (s && S.prod.scenes.indexOf(s) > 0 && /plus tard|later|später|después|depois|lendemain|next day|nächsten|siguiente|seguinte|pendant|meanwhile|unterdessen|mientras|enquanto/i.test(texte)) s.transition = "fadeblack";
+  sauver(); await rendre();
+  const t = P.lecteur?.tl.textes.find(x => x.id === o.id);
+  if (t) P.lecteur.apercu(t.s + 0.9);
+  toast("Texte ajouté : « " + texte + " »", "ok");
+}
+
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-a]");
+  if (!el || el.disabled) return;
+  if (el.tagName === "LABEL" || e.target.closest("input[type=file]")) return;
+  const fn = A[el.dataset.a];
+  if (fn) { e.preventDefault(); fn(el, e); }
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") fermer();
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches(".couv[data-a]")) { e.preventDefault(); A.couv(e.target); }
+});
+
+let minuteurST = null;
+document.addEventListener("input", e => {
+  const el = e.target;
+  if (!el.dataset.champ) return;
+  let v = el.type === "checkbox" ? el.checked : el.type === "range" || el.dataset.nombre ? parseFloat(el.value) : el.value;
+  poser(el.dataset.champ, v);
+  sauver();
+  if (el.dataset.champ === "montage.pauseMax") $("#v-pause").textContent = v.toFixed(1) + " s";
+  if (el.dataset.champ === "montage.dureeTrans") $("#v-trans").textContent = v.toFixed(1) + " s";
+  if (el.dataset.st !== undefined && P.lecteur) { P.lecteur.reglerST(stOptions()); if (!P.lecteur.enCours) P.lecteur.apercu(P.T); }
+  if (el.dataset.remonter !== undefined) {
+    clearTimeout(minuteurST);
+    minuteurST = setTimeout(async () => {
+      if (el.dataset.champ === "montage.sensibilite") { for (const s of S.prod.scenes) if (s.mt && !s.local) { const r = await Montage.rms(s.mt.cle, await Store.fichier(s.mt.cle)); s.mt.parole = r ? Montage.activite(r, S.montage.sensibilite) : null; } }
+      await rechargerTimeline(ETAPES[S.etape].id === "montage");
+    }, 220);
+  }
+});
+document.addEventListener("change", async e => {
+  const el = e.target;
+  if (el.id === "opt-rushes") { P.optRushes = el.checked; return; }
+  if (el.id === "opt-srt") { P.optSrt = el.checked; return; }
+  if (el.dataset.trans) { const s = S.prod.scenes.find(x => x.id === el.dataset.trans); if (s) { s.transition = el.value; sauver(); await rechargerTimeline(true); } return; }
+  if (el.dataset.champ) {
+    if (el.dataset.rendre !== undefined) await rendre();
+    if (el.dataset.rendreReglages !== undefined) { const d = MODELES_VIDEO.find(m => m.id === S.ia.video)?.durees || [8]; if (!d.includes(S.ia.secondes)) S.ia.secondes = d.includes(8) ? 8 : d[0]; sauver(); ouvrirReglages(); }
+    if (el.dataset.champ === "autorise") $(".autorisation")?.classList.toggle("sel", el.checked);
+    if (el.dataset.champ === "ia.secondes") { S.ia.secondes = +el.value; sauver(); }
+    majPied();
+    return;
+  }
+  if (!el.dataset.import || !el.files?.length) return;
+  const f = el.files[0], k = +el.dataset.i;
+  const type = el.dataset.import;
+  try {
+    if (type === "source") { P.fichierSource = f; S.source.fichierNom = f.name; S.source.analyse = null; sauver(); await rendre(); return; }
+    if (type === "perso") { const p = S.prod.persos[k]; if (p.img) await Store.supprimerFichier(p.img); p.img = await poserFichier("perso", f); p.etat = "ok"; sauver(); await rendrePerso(p); }
+    if (type === "img") { const s = S.prod.scenes[k]; if (s.img) await Store.supprimerFichier(s.img); s.img = await poserFichier("image", f); s.imgEtat = "ok"; s.valide = false; if (s.local) s.mt = null; sauver(); await rendreScene(s); }
+    if (type === "vid") { const s = S.prod.scenes[k]; if (s.vid) await Store.supprimerFichier(s.vid); s.vid = await poserFichier("video", f); s.local = false; s.vidEtat = "ok"; s.valide = false; s.mt = null; s.transcription = ""; sauver(); await rendreScene(s); }
+    if (type === "couv") { const c = await Media.ajuster(f, 1152, 1536); S.couvs[k] = { img: await poserFichier("couverture", c), etat: "ok" }; S.couvChoisie = k; sauver(); await rendre(); }
+    await rendrePhases();
+    toast("Fichier importé ✓", "ok");
+  } catch (er) { toast("Import impossible : " + er.message, "err"); }
+});
+document.addEventListener("dragover", e => { const d = e.target.closest(".depot"); if (d) { e.preventDefault(); d.classList.add("survol"); } });
+document.addEventListener("dragleave", e => { e.target.closest?.(".depot")?.classList.remove("survol"); });
+document.addEventListener("drop", async e => {
+  const d = e.target.closest(".depot"); if (!d) return;
+  e.preventDefault(); d.classList.remove("survol");
+  const f = e.dataTransfer.files?.[0]; if (!f || !f.type.startsWith("video")) { toast("Dépose un fichier vidéo.", "err"); return; }
+  P.fichierSource = f; S.source.fichierNom = f.name; S.source.analyse = null; sauver(); await rendre();
+});
+
+$("#b-retour").onclick = () => aller(S.etape - 1);
+$("#b-continuer").onclick = () => continuer();
+$("#b-logo").onclick = e => { e.preventDefault(); aller(0); };
+$("#b-series").onclick = () => ouvrirSeries();
+$("#b-reglages").onclick = () => ouvrirReglages();
+$("#b-nouvelle").onclick = async () => {
+  if (P.enCours || P.rendu) { toast("Attends la fin de la tâche en cours (ou mets en pause) avant de commencer une nouvelle série.", "err"); return; }
+  if (S.etapeMax > 0 && !(await confirmer("Nouvelle série ?", "Ta série actuelle reste sauvegardée : tu la retrouveras dans « Mes séries ». On repart de zéro pour une nouvelle histoire.", "Nouvelle série"))) return;
+  if (P.lecteur) P.lecteur.arreter();
+  const ia = S.ia, auto = S.autorise;
+  S = nouveauProjet(auto); S.ia = { ...ia };
+  P.journal = []; P.fichierSource = null; P.T = 0;
+  sauver(true); await rendre({ defiler: true }); toast("Nouvelle série : c'est parti !", "ok");
+};
+
+/* Compatibilité : complète un projet chargé et nettoie les tâches interrompues (coupure, veille…). */
+function reparer(p) {
+  const base = nouveauProjet();
+  const r = { ...base, ...p, ia: { ...base.ia, ...p.ia }, source: { ...base.source, ...p.source }, prod: { ...base.prod, ...p.prod }, montage: { ...base.montage, ...p.montage }, st: { ...base.st, ...p.st }, duree: { ...base.duree, ...p.duree }, export: { ...base.export, ...p.export } };
+  let interrompu = false;
+  r.prod.persos.forEach(x => { if (x.etat === "encours") { x.etat = "attente"; interrompu = true; } });
+  r.prod.scenes.forEach(x => { if (x.imgEtat === "encours") { x.imgEtat = "attente"; interrompu = true; } if (x.vidEtat === "encours") { x.vidEtat = "attente"; interrompu = true; } });
+  (r.couvs || []).forEach(c => { if (c && c.etat === "encours") c.etat = "attente"; });
+  if (interrompu) setTimeout(() => toast("Une génération avait été interrompue. Va à l'étape Production et clique « Reprendre » : rien n'est perdu.", "", 8000), 800);
+  return r;
+}
+
+(async function demarrer() {
+  try { const p = await Store.projetCourant(); S = p ? reparer(p) : nouveauProjet(); }
+  catch (e) { S = nouveauProjet(); }
+  await rendre();
+  if (!window.puter) toast("Le service IA (Puter) n'a pas pu se charger. Vérifie ta connexion Internet.", "err", 8000);
+  setInterval(() => { if (P.enCours) sauver(true); }, 15000);
+})();
