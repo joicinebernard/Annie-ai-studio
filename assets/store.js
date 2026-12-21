@@ -62,6 +62,8 @@ const Store = (() => {
       const cles = await tx("fichiers", "readonly", s => req(s.getAllKeys()));
       await tx("fichiers", "readwrite", s => { for (const k of cles) if (String(k).startsWith(id + ":")) s.delete(k); });
     },
+    async metaLire(cle) { return tx("meta", "readonly", s => req(s.get(cle))); },
+    async metaEcrire(cle, v) { await tx("meta", "readwrite", s => s.put(v, cle)); },
     async definirCourant(id) { await tx("meta", "readwrite", s => s.put(id, "courant")); },
     async mettreFichier(cle, blob) {
       await tx("fichiers", "readwrite", s => s.put(blob, cle));
