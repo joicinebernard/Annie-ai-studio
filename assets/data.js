@@ -161,7 +161,7 @@ const STYLES_TEXTE = [
 const MOTEURS_TEXTE = {
   claude: { nom: "Claude", sous: "Anthropic", modeles: ["claude-sonnet-4-5", "claude-opus-4-5", "claude-sonnet-4", "claude-3-7-sonnet"] },
   gpt: { nom: "ChatGPT", sous: "OpenAI", modeles: ["gpt-5.1", "gpt-5", "gpt-4.1", "gpt-4o"] },
-  grok: { nom: "Grok", sous: "xAI · texte uniquement", modeles: ["x-ai/grok-4", "grok-4", "x-ai/grok-3", "grok-3", "grok-beta"] }
+  grok: { nom: "Grok", sous: "xAI · écrit le scénario", modeles: ["x-ai/grok-4", "grok-4", "x-ai/grok-3", "grok-3", "grok-beta"] }
 };
 const MODELES_IMAGE = [
   { id: "chatgpt-chrome", nom: "ChatGPT via Claude in Chrome (ton abonnement)", ref: false, chrome: true },
