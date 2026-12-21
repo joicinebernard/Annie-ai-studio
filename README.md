@@ -1,0 +1,34 @@
+# Annie Studio — Fabrique de séries vidéo IA
+
+De l'idée à la vidéo montée, étape par étape, dans l'ordre :
+
+1. **Bienvenue** : choix de l'IA d'écriture (Claude, ChatGPT ou Grok, ce dernier pour le texte uniquement, jamais Grok Imagine), connexion, et **autorisation** donnée à Annie de prendre la main.
+2. **Histoire** : à partir d'un **lien** (+ fichier vidéo pour qu'elle soit vraiment regardée et écoutée), d'une **phrase**, ou **inventée**. 6 propositions à chaque fois.
+3. **Langue** : français, anglais, allemand, espagnol, portugais.
+4. **Style** : 64 styles d'image, chacun avec son visuel (aperçus IA en option).
+5. **Format** : 9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 21:9.
+6. **Durée** : libre (45, 1:30, 2 min, 1 h 10…).
+7. **Résolution** : 720p, 1080p, 1440p, 4K.
+8. **Production automatique** : scénario → personnages → images de référence → vidéos. Image et vidéo **côte à côte**, modifiables (consigne en une phrase, prompts, import), puis validation scène par scène.
+9. **Montage** : coupe des blancs (silences), transitions automatiques, aperçu en direct.
+10. **Sous-titres** : oui/non, 10 modèles, couleurs, animations (dégradé, mot à mot, karaoké, néon…), textes à l'écran (« Précédemment », « 1 semaine plus tard »…).
+11. **Titre** : 3 propositions.
+12. **Couverture** : 3 couvertures 3:4 demandées à ChatGPT Images.
+13. **Enregistrer** : choix du dossier, rendu final + couverture (+ .srt, + rushes).
+
+Toujours disponibles : **← Retour / Continuer →**, frise des étapes cliquable, **Nouvelle série**, **Mes séries**, et **sauvegarde automatique** (coupure, batterie vide, veille : on reprend où on en était).
+
+## Lancer
+
+Ouvrir `index.html` via un serveur web (ex. GitHub Pages, ou `python3 -m http.server` puis http://localhost:8000).
+Navigateur conseillé : **Chrome ou Edge sur ordinateur** (choix du dossier d'enregistrement, export MP4).
+
+Les IA passent par [Puter.js](https://puter.com) (compte gratuit ; l'usage des modèles est décompté sur le compte Puter de l'utilisateur).
+
+## Fichiers
+
+- `index.html`, `assets/app.css` : structure et design
+- `assets/app.js` : parcours, production automatique, export
+- `assets/engine.js` : moteur de montage (silences, transitions, sous-titres, rendu)
+- `assets/ai.js` : connexion aux IA · `assets/store.js` : sauvegarde · `assets/data.js` : styles, formats, modèles
+- `archive/annie-ai-studio-v4.html` : l'ancienne version
