@@ -461,7 +461,7 @@ const VUES = {
       <div class="carte pile" style="margin-bottom:18px"><h3>Format des couvertures et miniatures</h3>
         <div class="chips">${FORMATS_COUV.map(f => `<button class="chip ${fc.id === f.id ? "sel" : ""}" data-a="couv-format" data-v="${f.id}">${f.nom} · ${f.usage}</button>`).join("")}</div>
         ${imgChrome() ? vueAtelier() : ""}</div>
-      <div class="grille g3" style="max-width:1100px">${[0, 1, 2].map(k => { const c = S.couvs[k] || {}; return `
+      <div class="grille" style="grid-template-columns:repeat(auto-fill,minmax(0,${fc.w >= fc.h ? 360 : 260}px));justify-content:start;gap:14px">${[0, 1, 2].map(k => { const c = S.couvs[k] || {}; return `
         <div class="choix couv ${S.couvChoisie === k ? "sel" : ""}" ${c.img ? `data-a="couv" data-i="${k}"` : ""} role="button" tabindex="0">
           <div class="vis" style="aspect-ratio:${fc.w}/${fc.h}">${c.img ? `<img src="${URLS.get(c.img)}" alt="Couverture ${k + 1}">` : c.etat === "encours" ? `<div class="shimmer"></div><div class="attente"><div class="spin"></div>ChatGPT dessine…</div>` : c.etat === "chrome" ? `<div class="attente">⏳ En attente de Claude in Chrome</div>` : c.etat === "erreur" ? `<div class="attente">⚠ ${esc(c.err || "Erreur")}</div>` : `<div class="attente">En attente</div>`}</div>
           <div class="corps"><b>Couverture ${k + 1}</b>${imgChrome() ? `<button class="btn mini" data-a="copier-couv" data-i="${k}">📋 Prompt</button>` : ""}<span class="espace"></span><button class="btn mini" data-a="couv-refaire" data-i="${k}">↻ Refaire</button><label class="btn mini">Importer<input type="file" accept="image/*" hidden data-import="couv" data-i="${k}"></label></div>
@@ -1104,6 +1104,7 @@ async function genCouverture(k) {
 async function genererCouvertures() {
   if (!imgChrome() && !IA.connecte()) { try { await IA.connecter(); } catch (e) { toast(e.message, "err"); return; } }
   P.enCours = true;
+  if (!ARTEFACT && imgChrome()) S.atelierDepuis = Date.now();
   await preparerCouvertures();
   S.couvs = [0, 1, 2].map(k => S.couvs[k] || {}); S.couvChoisie = -1;
   await Promise.all([0, 1, 2].map(genCouverture));
@@ -1304,13 +1305,16 @@ async function surveillerReactiver() {
   catch (e) { return surveillerChoisir(); }
   await surveillerDemarrer();
 }
-async function surveillerDemarrer() {
+async function surveillerDemarrer({ discret = false } = {}) {
   W.vus.clear(); W.tailles.clear();
-  try { for await (const [nom, h] of W.dir.entries()) if (h.kind === "file") { const f = await h.getFile(); W.vus.add(nom + "|" + f.lastModified + "|" + f.size); } }
+  const depuis = S.atelierDepuis || Date.now(), ranges = new Set(S.atelierRanges || []);
+  let repris = 0;
+  try { for await (const [nom, h] of W.dir.entries()) if (h.kind === "file") { const f = await h.getFile(), cle = nom + "|" + f.lastModified + "|" + f.size; if (f.lastModified < depuis - 3000 || ranges.has(cle)) W.vus.add(cle); else repris++; } }
   catch (e) { toast("Lecture du dossier impossible : " + e.message, "err"); return; }
   W.actif = true; clearInterval(W.minuteur); W.minuteur = setInterval(surveillerTour, 2500);
-  journal(`👁 Je surveille « ${W.dir.name} » : chaque image ou clip téléchargé sera rangé tout seul.`);
-  toast(`Surveillance active sur « ${W.dir.name} ». Copie maintenant les consignes pour Claude.`, "ok", 6000);
+  journal(`👁 Je surveille « ${W.dir.name} » : chaque image ou clip téléchargé sera rangé tout seul.${repris ? ` ${repris} fichier(s) téléchargé(s) pendant la coupure vont être repris.` : ""}`);
+  if (!discret) toast(`Surveillance active sur « ${W.dir.name} ». Copie maintenant les consignes pour Claude.`, "ok", 6000);
+  else toast(`👁 Surveillance du dossier « ${W.dir.name} » réactivée.`, "ok");
   majAtelier();
 }
 function surveillerArreter() { W.actif = false; clearInterval(W.minuteur); journal("Surveillance arrêtée."); majAtelier(); }
@@ -1351,6 +1355,7 @@ async function placerFichier(f) {
   const nom = c.type === "perso" ? "Personnage " + S.prod.persos[c.k].nom : c.type === "img" ? `Image scène ${c.k + 1}` : c.type === "vid" ? `Vidéo scène ${c.k + 1}` : `Couverture ${c.k + 1}`;
   try {
     await importerFichier(c.type, c.k, f);
+    S.atelierRanges = [...(S.atelierRanges || []), f.name + "|" + f.lastModified + "|" + f.size].slice(-300); sauver();
     W.nb++;
     journal(`📥 ${f.name} → ${nom} ✓`);
     toast(`📥 ${nom} reçu(e) ✓`, "ok");
@@ -1717,8 +1722,20 @@ function vueClaudeChrome() {
   if (ARTEFACT || S.ia.moteur !== "abonnement") return "";
   return `<div class="carte pile conseil" style="margin-top:14px">
     <div class="ligne"><div class="espace"><b>🤖 Laisse Claude in Chrome tout faire</b><p class="petit">Colle cette consigne une seule fois dans le panneau Claude in Chrome : il répondra lui-même à chaque « Demande pour Claude » (plus de copier-coller), puis fera les images et les vidéos avec ChatGPT et Grok Bot.</p></div>
-    <button class="btn lumiere" data-a="claude-chrome">📋 Copier la consigne pour Claude in Chrome</button></div>
+    <button class="btn lumiere" data-a="claude-chrome-tout">📋 Copier la consigne pour Claude in Chrome</button></div>
   </div>`;
+}
+
+
+async function reprendreSurveillance() {
+  if (!(imgChrome() || vidChrome()) || !("showDirectoryPicker" in window)) return;
+  try {
+    const h = await Store.metaLire("surveille");
+    if (!h?.queryPermission) return;
+    W.dir = h;
+    if ((await h.queryPermission({ mode: "read" })) === "granted") await surveillerDemarrer({ discret: true });
+    else { majAtelier(); if (aFaireChrome().length) toast("Clique sur « 👁 Réactiver la surveillance » : Chrome redemande l'accès au dossier après un rechargement.", "", 8000); }
+  } catch (e) { /* pas de dossier mémorisé */ }
 }
 
 /* ======================================================================
@@ -1791,12 +1808,12 @@ const A = {
   "pdf-histoire": () => histoireDepuisPDF(),
   "style-claude": () => claudeChoisitStyle(),
   "perso-format": async el => { S.persoFormat = el.dataset.v; sauver(); await rendre(); },
-  "claude-chrome": () => copier(consigneClaudeChrome(), "Consigne copiée : colle-la une seule fois dans le panneau Claude in Chrome."),
+  "claude-chrome-tout": () => { if (!S.atelierDepuis || Date.now() - S.atelierDepuis > 6 * 3600e3) { S.atelierDepuis = Date.now(); sauver(); } copier(consigneClaudeChrome(), "Consigne copiée : colle-la une seule fois dans le panneau Claude in Chrome."); },
   "atelier-envoyer": () => atelierEnvoyer(aFaireChrome()),
   "atelier-phrase": () => copier(phraseConnexion(), "Phrase copiée : colle-la dans une conversation Claude sur ton ordinateur (avec Claude in Chrome)."),
   "atelier-reactiver": () => surveillerReactiver(),
   "atelier-arreter": () => surveillerArreter(),
-  "atelier-consignes": () => copier(consignesClaude(), "Consignes copiées : colle-les à Claude in Chrome."),
+  "atelier-consignes": () => { if (!S.atelierDepuis || Date.now() - S.atelierDepuis > 6 * 3600e3) { S.atelierDepuis = Date.now(); sauver(); } copier(consignesClaude(), "Consignes copiées : colle-les à Claude in Chrome."); },
   "couv-refaire": async el => { if (!IA.connecte()) await IA.connecter(); genCouverture(+el.dataset.i); },
   couvs: () => genererCouvertures(),
   dossier: () => choisirDossier(),
@@ -1937,7 +1954,8 @@ function reparer(p) {
   catch (e) { S = nouveauProjet(); }
   modeles();
   await rendre();
+  if (!ARTEFACT) reprendreSurveillance();
   if (ARTEFACT) { atelierEcouter(); chargerApercus(); }
-  else if (!window.puter) toast("Le service IA (Puter) n'a pas pu se charger. Vérifie ta connexion Internet.", "err", 8000);
+  else if (S.ia.moteur !== "abonnement" && !window.puter) toast("Le service IA (Puter) n'a pas pu se charger. Vérifie ta connexion Internet.", "err", 8000);
   setInterval(() => { if (P.enCours) sauver(true); }, 15000);
 })();
