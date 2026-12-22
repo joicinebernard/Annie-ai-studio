@@ -18,7 +18,7 @@ const URLS = new Map();     // clé fichier → URL objet
 function nouveauProjet(autorise = false) {
   return {
     id: uid(), creeLe: Date.now(), majLe: Date.now(), etape: 0, etapeMax: 0,
-    autorise, ia: { moteur: "claude", modeles: { claude: "", gpt: "", grok: "" }, image: "chatgpt-chrome", video: "grok-chrome", secondes: 10 },
+    autorise, ia: { moteur: ARTEFACT ? "claude" : "abonnement", modeles: { claude: "", gpt: "", grok: "" }, image: "chatgpt-chrome", video: "grok-chrome", secondes: 10 },
     source: { mode: "", lien: "", phrase: "", genres: [], analyse: null, fichierNom: "" },
     propositions: [], choix: -1,
     langue: "", style: "", format: "", duree: { brut: "", s: 0 }, resolution: "",
@@ -153,6 +153,7 @@ function etatEtape(i) {
 
 /* ---------- Rendu général ---------- */
 async function rendre({ defiler = false } = {}) {
+  IA.regler?.({ abonnement: S.ia.moteur === "abonnement" });
   await precharger();
   const i = S.etape;
   $("#frise").innerHTML = ETAPES.map((e, k) => `<button class="pas ${k === i ? "actif" : k < S.etapeMax || (k <= S.etapeMax && etatEtape(k)[0]) ? "fait" : ""}" type="button" data-a="aller" data-i="${k}" ${k > S.etapeMax ? "disabled" : ""}><span>${k < i && etatEtape(k)[0] ? "✓" : k + 1}</span>${e.nom}</button>`).join("");
@@ -224,7 +225,7 @@ const VUES = {
         <p class="sous">Choisis l'IA qui écrit tes histoires et tes scénarios. Tu peux en changer à tout moment dans ⚙ Réglages.</p>
         ${ARTEFACT ? `<div class="moteurs" style="grid-template-columns:1fr"><button class="choix moteur sel"><b>Claude</b><small>intégré à l'artefact · aucun compte à créer</small></button></div>` : `<div class="moteurs">${Object.entries(MOTEURS_TEXTE).map(([k, m]) => `<button class="choix moteur ${S.ia.moteur === k ? "sel" : ""}" data-a="moteur" data-v="${k}"><b>${m.nom}</b><small>${m.sous}</small></button>`).join("")}</div>`}
         <p class="petit">Images : ChatGPT · Vidéos : <b>Grok Bot</b>, puis Grok Imagine seulement quand Grok Bot n'a plus de crédit. Claude les pilote dans ton Chrome avec tes abonnements (atelier Claude in Chrome). Sora reste disponible dans ⚙ Réglages.</p>
-        ${ARTEFACT ? "" : `<div class="ligne"><button class="btn ${co ? "ok" : ""}" data-a="connexion">${co ? "✓ Connecté aux IA" : "Se connecter aux IA (Puter)"}</button><span class="petit">Compte gratuit Puter : il donne accès à Claude, ChatGPT et Grok depuis l'application.</span></div>`}
+        ${ARTEFACT ? "" : `<div class="ligne"><button class="btn ${co ? "ok" : ""}" data-a="connexion">${co ? "✓ Connecté aux IA" : "Se connecter aux IA (Puter)"}</button><span class="petit">${S.ia.moteur === "abonnement" ? "Facultatif : Puter ne sert que si tu choisis Claude, ChatGPT ou Grok via Puter. Avec « mon abonnement », rien à connecter." : "Compte Puter : il donne accès à Claude, ChatGPT et Grok depuis l'application (crédit gratuit limité)."}</span></div>`}
       </div>
       <div class="carte pile">
         <h2>2 · Ton autorisation</h2>
@@ -1204,7 +1205,8 @@ function ouvrirReglages() {
       ${ARTEFACT ? `<p class="petit">Version artefact : Claude écrit directement ; images et vidéos passent par l'atelier Claude in Chrome.</p>` : `<div class="ligne"><button class="btn ${IA.connecte() ? "ok" : ""}" data-a="connexion">${IA.connecte() ? "✓ Connecté à Puter" : "Se connecter à Puter"}</button><span class="petit">Puter donne accès à Claude, ChatGPT et Grok.</span></div>`}
       <h3>Écriture (histoires, scénario, titres)</h3>
       ${ARTEFACT ? `<p class="petit">Claude (intégré à l'artefact).</p>` : `<div class="moteurs">${Object.entries(MOTEURS_TEXTE).map(([k, m]) => `<button class="choix moteur ${ia.moteur === k ? "sel" : ""}" data-a="moteur" data-v="${k}"><b>${m.nom}</b><small>${m.sous}</small></button>`).join("")}</div>
-      <label class="ch">Modèle précis (facultatif) — sinon : ${esc(MOTEURS_TEXTE[ia.moteur].modeles[0])}
+      ${ia.moteur === "abonnement" ? `<p class="petit">Avec « mon abonnement », chaque demande d'écriture s'ouvre dans une fenêtre : Claude y répond avec ton abonnement (claude.ai ou Claude in Chrome). Puter n'est pas utilisé.</p>` : ""}
+      <label class="ch" ${ia.moteur === "abonnement" ? "hidden" : ""}>Modèle précis (facultatif) — sinon : ${esc(MOTEURS_TEXTE[ia.moteur].modeles[0])}
         <input type="text" data-champ="ia.modeles.${ia.moteur}" value="${esc(ia.modeles[ia.moteur] || "")}" placeholder="${esc(MOTEURS_TEXTE[ia.moteur].modeles[0])}"></label>`}
       <h3>Images (personnages, références)</h3>
       <select data-champ="ia.image">${modelesImage().map(m => `<option value="${m.id}" ${ia.image === m.id ? "selected" : ""}>${m.nom}</option>`).join("")}</select>
@@ -1636,13 +1638,54 @@ Format : {"n": numéro du meilleur style, "pourquoi": "une phrase en français q
   finally { P.enCours = false; await rendre(); }
 }
 
+
+/* ======================================================================
+   PONT VERS L'ABONNEMENT CLAUDE : le site prépare la demande, Claude (claude.ai ou Claude in Chrome)
+   y répond avec l'abonnement de l'utilisatrice, et la réponse revient ici. Aucune clé, aucun Puter.
+   ====================================================================== */
+let pontFile = Promise.resolve();
+window.pontClaude = (demande, { valider } = {}) => {
+  const tour = pontFile.then(() => ouvrirPont(demande, valider));
+  pontFile = tour.catch(() => {});
+  return tour;
+};
+function ouvrirPont(demande, valider) {
+  return new Promise((ok, ko) => {
+    const quoi = P.tache === "histoire" ? "les histoires" : P.tache === "titres" ? "les titres" : P.tache === "style" ? "le choix du style" : P.enCours ? "le scénario" : "la demande";
+    fenetre(`<div class="tiroir-tete"><h2>✨ Demande pour Claude <span class="petit">· ton abonnement</span></h2><button class="btn rond" id="pont-fermer" aria-label="Annuler">✕</button></div>
+      <p class="sous">Annie Studio a préparé ${quoi}. Claude y répond avec ton abonnement Claude, sans Puter.</p>
+      <ol class="petit" style="margin:12px 0;padding-left:18px;display:grid;gap:4px">
+        <li>Clique sur <b>Copier la demande</b>, puis colle-la dans une nouvelle conversation sur <a href="https://claude.ai/new" target="_blank" rel="noopener">claude.ai</a>.</li>
+        <li>Copie toute la réponse de Claude (bouton « Copier » sous sa réponse) et colle-la ci-dessous, puis <b>Valider</b>.</li>
+      </ol>
+      <p class="petit">Avec Claude in Chrome, tu peux lui dire : « Dans l'onglet Annie Studio, lis la demande, rédige toi-même la réponse demandée, colle-la dans la case Réponse de Claude puis clique Valider. »</p>
+      <label class="ch" style="margin-top:10px">La demande <textarea id="pont-demande" readonly style="min-height:110px;font-size:12.5px">${esc(demande)}</textarea></label>
+      <div class="ligne" style="margin:8px 0 14px"><button class="btn lumiere" id="pont-copier">📋 Copier la demande</button><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Ouvrir claude.ai ↗</a><span class="petit">${Math.round(demande.length / 1000)} k caractères</span></div>
+      <label class="ch">Réponse de Claude <textarea id="pont-reponse" placeholder="Colle ici toute la réponse de Claude" style="min-height:150px"></textarea></label>
+      <p class="petit" id="pont-erreur" style="color:var(--alerte);min-height:1.2em"></p>
+      <div class="ligne" style="justify-content:flex-end"><button class="btn" id="pont-annuler">Annuler</button><button class="btn lumiere" id="pont-valider">Valider la réponse ✓</button></div>`);
+    $(".fenetre").style.width = "min(760px, 96vw)";
+    $(".voile")?.removeAttribute("data-a");
+    const fin = (err, val) => { fermer(); err ? ko(err) : ok(val); };
+    $("#pont-copier").onclick = async () => { try { await navigator.clipboard.writeText(demande); toast("Demande copiée : colle-la dans claude.ai.", "ok"); } catch (e) { $("#pont-demande").select(); toast("Sélection faite : copie avec Ctrl + C."); } };
+    $("#pont-annuler").onclick = $("#pont-fermer").onclick = () => fin(new Error("Demande à Claude annulée."));
+    $("#pont-valider").onclick = () => {
+      const t = $("#pont-reponse").value.trim();
+      if (!t) { $("#pont-erreur").textContent = "Colle d'abord la réponse de Claude."; return; }
+      try { valider?.(t); } catch (e) { $("#pont-erreur").textContent = "Cette réponse n'est pas au bon format (il faut le JSON demandé). Copie toute la réponse de Claude, ou demande-lui : « Redonne uniquement le JSON »."; return; }
+      fin(null, t);
+    };
+    setTimeout(() => $("#pont-reponse")?.focus(), 50);
+  });
+}
+
 /* ======================================================================
    ÉVÉNEMENTS
    ====================================================================== */
 const A = {
   aller: el => aller(+el.dataset.i),
   fermer: () => fermer(),
-  moteur: el => { S.ia.moteur = el.dataset.v; sauver(); $$(".moteur").forEach(b => b.classList.toggle("sel", b.dataset.v === S.ia.moteur)); if ($(".fenetre")) ouvrirReglages(); },
+  moteur: el => { S.ia.moteur = el.dataset.v; S.ia.moteurChoisi = true; IA.regler?.({ abonnement: S.ia.moteur === "abonnement" }); sauver(); $$(".moteur").forEach(b => b.classList.toggle("sel", b.dataset.v === S.ia.moteur)); if ($(".fenetre")) ouvrirReglages(); },
   connexion: async () => { try { await IA.connecter(); toast("Connecté aux IA ✓", "ok"); } catch (e) { toast(e.message, "err"); } if ($(".fenetre")) ouvrirReglages(); await rendre(); },
   mode: async el => { S.source.mode = el.dataset.v; sauver(); await rendre(); },
   genre: async el => { const g = el.dataset.v, l = S.source.genres; l.includes(g) ? l.splice(l.indexOf(g), 1) : l.push(g); sauver(); el.classList.toggle("sel"); },
@@ -1748,7 +1791,7 @@ document.addEventListener("click", e => {
   if (fn) { e.preventDefault(); fn(el, e); }
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") fermer();
+  if (e.key === "Escape" && !$("#pont-demande")) fermer();
   if ((e.key === "Enter" || e.key === " ") && e.target.matches(".couv[data-a]")) { e.preventDefault(); A.couv(e.target); }
 });
 
@@ -1831,6 +1874,7 @@ function reparer(p) {
   const base = nouveauProjet();
   const r = { ...base, ...p, ia: { ...base.ia, ...p.ia }, source: { ...base.source, ...p.source }, prod: { ...base.prod, ...p.prod }, montage: { ...base.montage, ...p.montage }, st: { ...base.st, ...p.st }, duree: { ...base.duree, ...p.duree }, export: { ...base.export, ...p.export } };
   r.atelierVus = r.atelierVus || {};
+  if (!ARTEFACT && !r.ia.moteurChoisi && r.ia.moteur === "claude") r.ia.moteur = "abonnement";
   if (ARTEFACT) {
     if (!modelesImage().some(m => m.id === r.ia.image)) r.ia.image = "chatgpt-chrome";
     if (!modelesVideo().some(m => m.id === r.ia.video)) { r.ia.video = "grok-chrome"; r.ia.secondes = 10; }

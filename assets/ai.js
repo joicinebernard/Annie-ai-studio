@@ -4,12 +4,16 @@
 const IA = (() => {
   const dispo = () => typeof window.puter !== "undefined" && window.puter.ai;
 
+  /* Moteur « abonnement » : la demande passe par le pont (fenêtre du site) et Claude y répond avec l'abonnement de l'utilisatrice. */
+  let abonnement = false;
+  function regler({ abonnement: a } = {}) { abonnement = !!a; }
   async function connecter() {
+    if (abonnement) return true;
     if (!dispo()) throw new Error("Le service IA (Puter) n'est pas chargé. Vérifie ta connexion Internet puis recharge la page.");
     try { if (!puter.auth.isSignedIn()) await puter.auth.signIn(); } catch (e) { throw new Error("Connexion annulée ou refusée."); }
     return true;
   }
-  function connecte() { try { return dispo() && puter.auth.isSignedIn(); } catch (e) { return false; } }
+  function connecte() { if (abonnement) return true; try { return dispo() && puter.auth.isSignedIn(); } catch (e) { return false; } }
   async function utilisateur() { try { return await puter.auth.getUser(); } catch (e) { return null; } }
 
   /* Crédit Puter épuisé : on s'arrête tout de suite avec un message clair. */
@@ -28,7 +32,11 @@ const IA = (() => {
   }
 
   /* Discussion texte avec repli automatique sur les modèles suivants du même moteur. */
-  async function discuter(prompt, { moteur = "claude", modele, images = [], systeme } = {}) {
+  async function discuter(prompt, { moteur = "claude", modele, images = [], systeme, valider } = {}) {
+    if (moteur === "abonnement") {
+      if (typeof window.pontClaude !== "function") throw new Error("Le pont vers Claude n'est pas disponible.");
+      return { texte: await window.pontClaude(prompt, { valider }), modele: "abonnement" };
+    }
     if (!dispo()) throw new Error("Service IA indisponible (Puter non chargé).");
     const chaine = [modele, ...(MOTEURS_TEXTE[moteur]?.modeles || [])].filter(Boolean);
     const contenu = [{ type: "text", text: prompt }];
@@ -64,6 +72,11 @@ const IA = (() => {
 
   async function json(prompt, opts = {}) {
     const consigne = prompt + "\n\nRéponds UNIQUEMENT avec du JSON valide, sans texte autour, sans balises markdown.";
+    if (opts.moteur === "abonnement") {
+      let v;
+      await discuter(consigne, { ...opts, valider: t => { v = lireJSON(t); } });
+      return v;
+    }
     let err;
     for (let essai = 0; essai < 2; essai++) {
       try { const r = await discuter(consigne, opts); return lireJSON(r.texte); } catch (e) { err = e; if (e.credit) break; }
@@ -160,5 +173,5 @@ const IA = (() => {
     return out;
   }
 
-  return { dispo, connecter, connecte, utilisateur, discuter, json, image, video, transcrire, lireLien, versBlob, blobVersDataURL };
+  return { regler, dispo, connecter, connecte, utilisateur, discuter, json, image, video, transcrire, lireLien, versBlob, blobVersDataURL };
 })();

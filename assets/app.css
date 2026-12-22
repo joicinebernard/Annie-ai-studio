@@ -296,3 +296,4 @@ details.prompts textarea { margin-top: 8px; font-size: 13px; min-height: 80px; }
 .langue-c q { font-style: italic; color: var(--or); }
 .langue-c.sel::after { top: 10px; right: 10px; }
 .conseil { border-color: rgba(242, 196, 109, .45); background: linear-gradient(90deg, rgba(242, 196, 109, .09), rgba(255, 77, 141, .05)); }
+.moteurs { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
