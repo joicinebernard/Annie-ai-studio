@@ -733,13 +733,22 @@ ${S.source.analyse ? "INSPIRATION (même style, nouveaux personnages) : " + JSON
 async function ecrireScenario() {
   const N = nbScenes(), sec = S.ia.secondes, l = langueCourante();
   const doc = textePDF();
+  const M = await modeles(), MS = modeleStyle();
   journal(doc ? `Je lis ton PDF « ${S.prod.pdf.nom} » et j'en tire la bible de la série…` : `J'écris la bible de la série (${N} scènes de ${sec} s)…`);
   const bible = await IA.json(`Tu es scénariste et directeur artistique d'une série vidéo courte.
 ${contexte()}${doc}
 Durée totale visée : ${S.duree.s} secondes, découpée en ${doc ? `autant de scènes que le DOCUMENT en définit, dans son ordre (s'il n'en définit pas : EXACTEMENT ${N} scènes)` : `EXACTEMENT ${N} scènes`} d'environ ${sec} secondes.
 Crée la bible : personnages principaux (2 à 5) avec une description physique TRÈS précise et constante (âge, visage, cheveux, morphologie, peau, signes distinctifs) et une tenue fixe, puis le plan des ${N} scènes.
-Pour "temps" : si la scène commence après une ellipse temporelle, écris le texte à afficher en ${l.ia} (ex. "1 week later"), sinon "".
-Format : {"titre": "...", "synopsis": "3 phrases en français", "personnages": [{"id": "p1", "nom": "...", "role": "...", "age": "...", "apparence": "description physique détaillée en anglais", "tenue": "tenue en anglais", "personnalite": "...", "voix": "type de voix en anglais"${doc ? `, "prompt_image": "le prompt d'image de ce personnage recopié TEL QUEL depuis le DOCUMENT s'il y en a un, sinon \"\""` : ""}}], "plan": [{"n": 1, "resume": "en français", "temps": ""}]}`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
+Pour "temps" : si la scène commence après une ellipse temporelle, écris le texte à afficher en ${l.ia} (ex. "1 week later"), sinon "".${MS ? `
+
+MODÈLE P1 DU STYLE « ${styleCourant().nom} » (l'application le recopie mot pour mot ; toi, tu fournis seulement ce qui remplit ses crochets) :
+<<<P1
+${MS.p1}
+P1>>>
+RÈGLES DE REMPLISSAGE DU P1 :
+${M.regles_p1}
+Pour chaque personnage, ajoute donc : "matiere" = ce qui remplace ${MS.p1.includes("[PIERRE]") ? "[PIERRE] (la pierre précieuse, en anglais)" : MS.p1.includes("[FRUIT]") ? "[FRUIT] (le fruit, en anglais)" : "rien (mets \"\")"} ; ${MS.p1.includes("[VISAGE]") ? `"visage" = ce qui remplace [VISAGE], en anglais ; ` : ""}"description_en" = ce qui remplace [DESCRIPTION DU PERSO], en anglais, selon ces règles.` : ""}
+Format : {"titre": "...", "synopsis": "3 phrases en français", "personnages": [{"id": "p1", "nom": "...", "role": "...", "age": "...", "apparence": "description physique détaillée en anglais", "tenue": "tenue en anglais", "personnalite": "...", "voix": "type de voix en anglais"${MS ? `, "matiere": "...", ${MS.p1.includes("[VISAGE]") ? `"visage": "...", ` : ""}"description_en": "..."` : ""}${doc ? `, "prompt_image": "le prompt d'image de ce personnage recopié TEL QUEL depuis le DOCUMENT s'il y en a un, sinon \"\""` : ""}}], "plan": [{"n": 1, "resume": "en français", "temps": ""}]}`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
   if (!bible.plan?.length || !bible.personnages?.length) throw new Error("Bible incomplète, réessaie.");
   S.prod.bible = { titre: bible.titre, synopsis: bible.synopsis, plan: bible.plan };
   S.prod.persos = bible.personnages.map(p => ({ ...p, id: p.id || uid(), img: "", etat: "attente" }));
@@ -752,14 +761,26 @@ Format : {"titre": "...", "synopsis": "3 phrases en français", "personnages": [
     journal(`J'écris le détail des scènes ${a + 1} à ${a + morceau.length}…`);
     const r = await IA.json(`Tu es scénariste et réalisateur. Écris le détail de ces scènes.
 ${contexte()}${doc}${doc ? "\nPour ces scènes, si le DOCUMENT donne des prompts d'image, d'animation ou des dialogues, recopie-les TELS QUELS dans prompt_image, prompt_video et dialogue (sans traduire, résumer ni compléter), et mets \"du_document\": true. Sinon écris-les toi-même et mets \"du_document\": false." : ""}
-PERSONNAGES : ${JSON.stringify(S.prod.persos.map(({ id, nom, role, apparence, tenue, voix }) => ({ id, nom, role, apparence, tenue, voix })))}
+PERSONNAGES : ${JSON.stringify(S.prod.persos.map(({ id, nom, role, apparence, tenue, voix, matiere }) => ({ id, nom, role, apparence, tenue, voix, matiere })))}
 SYNOPSIS : ${bible.synopsis}
 PLAN COMPLET : ${bible.plan.map(p => p.n + ". " + p.resume).join(" | ")}
 SCÈNES À DÉTAILLER : ${JSON.stringify(morceau)}
 Chaque scène dure environ ${sec} secondes : le dialogue doit tenir dans ce temps (maximum ${Math.round(sec * 2.4)} mots), naturel et percutant, en ${l.ia}. Une scène peut être sans dialogue ("").
 "transition" vers cette scène parmi : cut, fade, fadeblack, slide, zoom, flash, wipe, blur (fadeblack pour les ellipses temporelles).
 "prompt_image" (anglais) : description précise de l'image de référence de la scène : cadrage, décor, lumière, position et expression des personnages (cite-les par leur nom), sans texte.
-"prompt_video" (anglais) : mouvement de caméra, actions, expressions, sons d'ambiance, rythme sur ${sec} secondes.
+${MS ? `MODÈLE P2 DU STYLE « ${styleCourant().nom} » (l'application le recopie mot pour mot ; toi, tu remplis ses crochets) :
+<<<P2
+${MS.p2}
+P2>>>
+RÈGLES DE REMPLISSAGE DU P2 :
+${M.regles_p2}
+Pour chaque scène, ajoute "decor_en" = ce qui remplace [DÉCOR] et "moment_en" = ce qui remplace [CE QUI SE PASSE], en anglais, selon ces règles (les personnages sont désignés par leur ${MS.p1.includes("[FRUIT]") ? "fruit" : "apparence"} et leur nom).
+
+MODÈLE ET RÈGLES DU PROMPT D'ANIMATION P3 :
+<<<P3
+${M.p3}
+P3>>>
+"prompt_video" = le PROMPT D'ANIMATION COMPACT ci-dessus, écrit EN ENTIER et rempli pour cette scène, selon ses règles, avec : durée ${sec} secondes, format ${texteFormat(S.format)}${l.id !== "fr" ? `, et des répliques en ${l.ia} (remplace « natural French from France » par « natural ${l.ia} »)` : ""}. Les répliques sont exactement celles du champ "dialogue". Mets aussi "p3": true.` : `"prompt_video" (anglais) : mouvement de caméra, actions, expressions, sons d'ambiance, rythme sur ${sec} secondes.`}
 Format : {"scenes": [{"n": 1, "titre": "titre court en français", "decor": "en français", "personnages": ["p1"], "action": "en français", "locuteur": "id du personnage qui parle ou narrateur", "dialogue": "...", "emotion": "...", "transition": "fade", "temps": "", "prompt_image": "...", "prompt_video": "..."}]}`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
     for (const s of (r.scenes || [])) scenes.push(s);
     S.prod.scenes = scenes.map((s, k) => versScene(s, k, bible.plan));
@@ -772,6 +793,7 @@ function versScene(s, k, plan) {
     id: uid(), n: k + 1, titre: s.titre || "", decor: s.decor || "", persos: s.personnages || [], action: s.action || "",
     locuteur: s.locuteur || "", dialogue: s.dialogue || "", emotion: s.emotion || "", transition: TRANSITIONS.some(t => t.id === s.transition) ? s.transition : (k ? "fade" : "cut"),
     temps: s.temps || plan?.[k]?.temps || "", promptImage: s.prompt_image || s.action || "", promptVideo: s.prompt_video || s.action || "", duDocument: s.du_document === true,
+    decorEn: s.decor_en || "", momentEn: s.moment_en || "", modeleP3: s.p3 === true || /^Animate the attached image/.test(s.prompt_video || ""),
     img: "", vid: "", local: false, imgEtat: "attente", vidEtat: "attente", valide: false, consigne: ""
   };
 }
@@ -782,14 +804,22 @@ function descPersos(ids) {
 }
 function promptPerso(p) {
   if (p.prompt_image && p.prompt_image.trim()) return p.prompt_image.trim();
+  const MS = modeleStyle();
+  if (MS) return remplirFormat(MS.p1, S.persoFormat || "9:16")
+    .replaceAll("[FRUIT]", p.matiere || "fruit").replaceAll("[PIERRE]", p.matiere || "gemstone")
+    .replaceAll("[VISAGE]", p.visage || "a frozen, too-wide smile and unblinking wide-open eyes")
+    .replaceAll("[DESCRIPTION DU PERSO]", p.description_en || `${p.nom}, ${p.age || ""}. ${p.apparence || ""} Wearing ${p.tenue || ""}. ${p.personnalite || ""}`);
   return `${styleCourant().prompt}. Character reference sheet of ${p.nom}, ${p.age || ""}: ${p.apparence}. Wearing ${p.tenue}. Full body standing pose and expressive face close-up, plain neutral background, consistent character design, cinematic lighting. Image format ${S.persoFormat || "3:4"}. No text, no watermark.`;
 }
 function promptImage(s) {
   if (s.duDocument && s.promptImage) return s.promptImage;
+  const MS = modeleStyle();
+  if (MS) return remplirFormat(MS.p2, S.format).replaceAll("[DÉCOR]", s.decorEn || s.decor || "").replaceAll("[CE QUI SE PASSE]", s.momentEn || s.promptImage || s.action || "");
   return `${styleCourant().prompt}. ${s.promptImage}. Characters (keep exactly the same look): ${descPersos(s.persos)}. Setting: ${s.decor}. ${orientation()} ${S.format} composition, cinematic framing. No text, no letters, no watermark, no subtitles.`;
 }
 function promptVideo(s) {
   if (s.duDocument && s.promptVideo) return s.promptVideo;
+  if (s.modeleP3 && s.promptVideo) return remplirFormat(s.promptVideo, S.format).replace(/as a \d+(?:\s*\/\s*\d+)?-second/, `as a ${S.ia.secondes || 10}-second`);
   const l = langueCourante(), loc = S.prod.persos.find(p => p.id === s.locuteur);
   const parole = s.dialogue ? `${loc ? loc.nom + " (" + (loc.voix || "natural voice") + ")" : "A narrator"} says in ${l.ia}, clearly and naturally: "${s.dialogue}"` : "No dialogue, only ambient sound.";
   return `${s.promptVideo}. ${parole} Visual style: ${styleCourant().prompt}. Start exactly from the reference image and keep the characters identical: ${descPersos(s.persos)}. No subtitles, no on-screen text.`;
@@ -1048,6 +1078,7 @@ function tailleCouv() { const f = formatCouv(), L = 1536; return f.w >= f.h ? { 
 const VARIANTES_COUV = ["a dramatic close-up portrait of the main character, intense emotion", "a wide cinematic scene with the main characters together in the key location", "a bold symbolic minimalist composition hinting at the mystery of the story"];
 function promptCouv(k) {
   const f = formatCouv();
+  if (S.couvPrompts?.[k] && S.couvPrompts.format === f.id) return S.couvPrompts[k];
   return `${f.id} ${f.w > f.h ? "horizontal thumbnail" : f.w === f.h ? "square" : "vertical"} cover art / key art for a video series. The title "${S.titre}" is written in large, elegant, perfectly spelled typography, fully inside the central area with generous margins. ${styleCourant().prompt}. ${VARIANTES_COUV[k]}. Characters: ${descPersos()}. Story: ${S.prod.bible?.synopsis || histoire()?.resume || ""}. Premium streaming platform quality, striking colors, strong contrast. Only the title as text, no other words.`;
 }
 async function genCouverture(k) {
@@ -1069,6 +1100,7 @@ async function genCouverture(k) {
 async function genererCouvertures() {
   if (!imgChrome() && !IA.connecte()) { try { await IA.connecter(); } catch (e) { toast(e.message, "err"); return; } }
   P.enCours = true;
+  await preparerCouvertures();
   S.couvs = [0, 1, 2].map(k => S.couvs[k] || {}); S.couvChoisie = -1;
   await Promise.all([0, 1, 2].map(genCouverture));
   P.enCours = false; await rendre();
@@ -1524,6 +1556,45 @@ function vuePDF() {
   </div>`;
 }
 
+
+/* ======================================================================
+   MODÈLES DÉTAILLÉS D'EXPERT PROMPT V4.2 : P1 (perso sur fond blanc) et P2 (mise en scène) par style,
+   P3 (animation compacte) et miniature. Recopiés mot pour mot ; seuls les crochets se remplissent.
+   ====================================================================== */
+let MODELES = null, modelesP = null;
+function modeles() {
+  if (!modelesP) modelesP = fetch("assets/modeles-v42.json").then(r => r.ok ? r.json() : null).then(m => (MODELES = m)).catch(() => null);
+  return modelesP;
+}
+function modeleStyle() { const st = styleCourant(); return st && MODELES?.styles?.[st.num] || null; }
+function texteFormat(id) { const f = FORMATS.find(x => x.id === id) || FORMATS_COUV.find(x => x.id === id) || { w: 9, h: 16, id: "9:16" }; return (f.w > f.h ? "horizontal " : f.w === f.h ? "square " : "vertical ") + f.id; }
+function remplirFormat(t, id) { if (!id || id === "9:16") return t; const f = texteFormat(id); return t.replace(/vertical 9:16/gi, m => m[0] === "V" ? f[0].toUpperCase() + f.slice(1) : f); }
+async function preparerCouvertures() {
+  const M = await modeles(), f = formatCouv();
+  if (!M?.miniature || !styleCourant()) return;
+  if (S.couvPrompts?.format === f.id && S.couvPrompts.titre === S.titre && S.couvPrompts[2]) return;
+  try {
+    toast("Je prépare les 3 miniatures avec le modèle de la V4.2…");
+    const r = await IA.json(`Tu prépares les miniatures d'une série vidéo avec ce modèle et ses règles (à recopier mot pour mot, en remplissant seulement les crochets).
+RÈGLES :
+${M.miniature_regles}
+MODÈLE :
+<<<MINIATURE
+${M.miniature}
+MINIATURE>>>
+${contexte()}
+TITRE DE LA SÉRIE : ${S.titre}
+SYNOPSIS : ${S.prod.bible?.synopsis || histoire()?.resume || ""}
+PERSONNAGES : ${descPersos()}
+SCÈNES : ${S.prod.scenes.map((s, k) => (k + 1) + ". " + (s.titre || "") + " — " + (s.momentEn || s.action || "")).join(" | ")}
+[RENDU DU STYLE] = ${styleCourant().prompt}
+Écris 3 miniatures bien différentes (3 moments ou cadrages forts), avec la même identité de texte. Remplace « vertical 3:4 » par « ${texteFormat(f.id)} ». Pour [Partie X], écris « ${({ fr: "Partie 1", en: "Part 1", de: "Teil 1", es: "Parte 1", pt: "Parte 1" })[S.langue] || "Partie 1"} ». Les textes de l'image sont en ${langueCourante().ia}.
+Format : {"identite": "l'identité des textes en une ligne", "miniatures": ["prompt complet 1", "prompt complet 2", "prompt complet 3"]}`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
+    const l = (r.miniatures || []).filter(x => typeof x === "string" && x.length > 200);
+    if (l.length >= 3) { S.couvPrompts = { 0: l[0], 1: l[1], 2: l[2], format: f.id, titre: S.titre, identite: r.identite || "" }; sauver(); }
+  } catch (e) { journal("Miniatures : modèle V4.2 indisponible (" + e.message + "), j'utilise le prompt simple."); }
+}
+
 /* ======================================================================
    ÉVÉNEMENTS
    ====================================================================== */
@@ -1733,6 +1804,7 @@ function reparer(p) {
 (async function demarrer() {
   try { const p = await Store.projetCourant(); S = p ? reparer(p) : nouveauProjet(); }
   catch (e) { S = nouveauProjet(); }
+  modeles();
   await rendre();
   if (ARTEFACT) { atelierEcouter(); chargerApercus(); }
   else if (!window.puter) toast("Le service IA (Puter) n'a pas pu se charger. Vérifie ta connexion Internet.", "err", 8000);
