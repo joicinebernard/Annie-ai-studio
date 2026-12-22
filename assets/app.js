@@ -489,7 +489,7 @@ const VUES = {
           </div>
           <div class="carte pile">
             <h3>1 · ${ARTEFACT ? "L'enregistrement" : "Le dossier"}</h3>
-            ${ARTEFACT ? `<p class="petit">Les fichiers sont téléchargés : tu confirmes chaque enregistrement. Pour choisir le dossier à chaque fois, active dans Chrome « Demander dans quel dossier enregistrer chaque fichier » (Paramètres › Téléchargements).</p>` : peutDossier ? `<button class="btn ${P.dossier ? "ok" : ""}" data-a="dossier">${P.dossier ? "📁 " + esc(P.dossier.name) + " — changer" : "📁 Choisir mon dossier"}</button>` : `<p class="petit">Ton navigateur ne permet pas de choisir un dossier (utilise Chrome ou Edge sur ordinateur pour cela). Les fichiers seront téléchargés et tu pourras les ranger où tu veux.</p>`}
+            ${ARTEFACT ? `<p class="petit">Les fichiers sont téléchargés : tu confirmes chaque enregistrement. Pour choisir le dossier à chaque fois, active dans Chrome « Demander dans quel dossier enregistrer chaque fichier » (Paramètres › Téléchargements).</p>` : peutDossier ? `<button class="btn ${P.dossier ? "ok" : ""}" data-a="dossier">${P.dossier ? "📁 " + esc(P.dossier.name) + " — changer" : "📁 Choisir un autre dossier"}</button><p class="petit">Par défaut : <b>Ce PC › Téléchargements</b>. Le dossier choisi est mémorisé pour les prochaines fois.</p>` : `<p class="petit">Ton navigateur ne permet pas de choisir un dossier (utilise Chrome ou Edge sur ordinateur pour cela). Les fichiers seront téléchargés et tu pourras les ranger où tu veux.</p>`}
             ${ARTEFACT ? "" : `<label class="interrupteur"><input type="checkbox" id="opt-rushes" ${P.optRushes ? "checked" : ""}> Ajouter les rushes (personnages, images de référence, clips)</label>`}
             <label class="interrupteur"><input type="checkbox" id="opt-srt" ${P.optSrt !== false ? "checked" : ""}> Ajouter le fichier de sous-titres (.srt)</label>
           </div>
@@ -1137,13 +1137,29 @@ async function ecrire(dossier, nom, blob) {
     await pause(400);
   }
 }
+/* Emplacement par défaut : Ce PC › Téléchargements (pour la surveillance comme pour l'enregistrement), mémorisé ensuite. */
 async function choisirDossier() {
-  try { P.dossier = await window.showDirectoryPicker({ mode: "readwrite", id: "annie-studio", startIn: "videos" }); toast("Dossier choisi : " + P.dossier.name, "ok"); await rendre(); }
-  catch (e) { if (e.name !== "AbortError") toast("Impossible d'ouvrir ce dossier : " + e.message, "err"); }
+  try {
+    P.dossier = await window.showDirectoryPicker({ mode: "readwrite", id: "annie-telechargements", startIn: "downloads" });
+    try { await Store.metaEcrire("export", P.dossier); } catch (e) { /* on le redemandera */ }
+    toast("Dossier choisi : " + P.dossier.name, "ok"); await rendre();
+  } catch (e) { if (e.name !== "AbortError") toast("Impossible d'ouvrir ce dossier : " + e.message, "err"); }
+}
+/* Reprend le dossier d'enregistrement mémorisé, sinon le dossier surveillé (Téléchargements), sans redemander de choisir. */
+async function dossierParDefaut() {
+  if (P.dossier) return P.dossier;
+  for (const h of [await Store.metaLire("export").catch(() => null), W.dir, await Store.metaLire("surveille").catch(() => null)]) {
+    if (!h?.requestPermission) continue;
+    try {
+      const ok = (await h.queryPermission({ mode: "readwrite" })) === "granted" || (await h.requestPermission({ mode: "readwrite" })) === "granted";
+      if (ok) { P.dossier = h; try { await Store.metaEcrire("export", h); } catch (e) { /* */ } return h; }
+    } catch (e) { /* suivant */ }
+  }
+  return null;
 }
 async function rendu() {
   if (P.rendu) return;
-  if (!ARTEFACT && "showDirectoryPicker" in window && !P.dossier) { await choisirDossier(); if (!P.dossier) return; }
+  if (!ARTEFACT && "showDirectoryPicker" in window && !P.dossier) { await dossierParDefaut(); if (!P.dossier) await choisirDossier(); if (!P.dossier) return; }
   P.optRushes = $("#opt-rushes")?.checked; P.optSrt = $("#opt-srt")?.checked;
   P.rendu = true;
   if (S.export.video) { S.export.video = ""; await rendre(); }
@@ -1293,7 +1309,7 @@ function majAtelier() { const a = $("#atelier"); if (a) a.outerHTML = vueAtelier
 
 async function surveillerChoisir() {
   if (!("showDirectoryPicker" in window)) { toast("Il faut Chrome ou Edge sur ordinateur pour surveiller un dossier.", "err"); return; }
-  try { W.dir = await window.showDirectoryPicker({ id: "annie-surveille", mode: "read", startIn: "downloads" }); }
+  try { W.dir = await window.showDirectoryPicker({ id: "annie-telechargements", mode: "read", startIn: "downloads" }); }
   catch (e) { if (e.name !== "AbortError") toast("Dossier refusé : " + e.message, "err"); return; }
   try { await Store.metaEcrire("surveille", W.dir); } catch (e) { /* on le redemandera */ }
   await surveillerDemarrer();
