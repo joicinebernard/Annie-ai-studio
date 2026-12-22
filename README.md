@@ -5,7 +5,7 @@ De l'idée à la vidéo montée, étape par étape, dans l'ordre :
 1. **Bienvenue** : choix de l'IA d'écriture (Claude, ChatGPT ou Grok, ce dernier pour le texte uniquement, jamais Grok Imagine), connexion, et **autorisation** donnée à Annie de prendre la main.
 2. **Histoire** : à partir d'un **lien** (+ fichier vidéo pour qu'elle soit vraiment regardée et écoutée), d'une **phrase**, ou **inventée**. 6 propositions à chaque fois.
 3. **Langue** : français, anglais, allemand, espagnol, portugais.
-4. **Style** : 64 styles d'image, chacun avec son visuel (aperçus IA en option).
+4. **Style** : 63 styles d'image, chacun avec son visuel (aperçus IA en option).
 5. **Format** : 9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 21:9.
 6. **Durée** : libre (45, 1:30, 2 min, 1 h 10…).
 7. **Résolution** : 720p, 1080p, 1440p, 4K.
