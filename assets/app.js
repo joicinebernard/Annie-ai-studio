@@ -243,7 +243,8 @@ const VUES = {
     const modes = [
       ["lien", "🔗", "À partir d'un lien", "Donne-moi une vidéo : je la regarde, je l'écoute et je la recrée à ma façon avec de nouveaux personnages, dans le même style."],
       ["phrase", "✍️", "À partir d'une phrase", "Écris une simple phrase, j'imagine 6 histoires complètes autour de ton idée."],
-      ["invente", "✨", "Invente pour moi", "Tu n'as pas d'idée ? Je t'invente 6 histoires originales, captivantes dès la première seconde."]
+      ["invente", "✨", "Invente pour moi", "Tu n'as pas d'idée ? Je t'invente 6 histoires originales, captivantes dès la première seconde."],
+      ["pdf", "📄", "À partir d'un PDF", "Dépose ton PDF de scénario ou de prompts : je reprends ton histoire, tes personnages et tes prompts tels quels."]
     ];
     let panneau = "";
     if (m === "lien") panneau = `
@@ -270,6 +271,14 @@ const VUES = {
         <div class="chips">${GENRES.map(g => `<button class="chip ${S.source.genres.includes(g) ? "sel" : ""}" data-a="genre" data-v="${esc(g)}">${g}</button>`).join("")}</div>
         <div class="ligne"><button class="btn lumiere" data-a="proposer" ${P.enCours ? "disabled" : ""}>Inventer 6 histoires</button></div>
       </div>`;
+    if (m === "pdf") { const p = S.prod.pdf; panneau = `
+      <div class="carte pile">
+        <label class="depot" data-depot="pdf-histoire"><input type="file" accept="application/pdf,.pdf" data-import="pdf-histoire">
+          <b>${p ? "📄 " + esc(p.nom) + " · " + p.pages + " page(s) · " + p.caracteres + " caractères" : "Dépose ton PDF ici ou clique pour le choisir"}</b><br>
+          <span class="petit">${p ? "Clique pour en choisir un autre" : "Scénario, personnages, prompts d'images et d'animations, dialogues : le texte doit être sélectionnable."}</span></label>
+        ${p ? `<details class="prompts"><summary>Voir le texte lu dans le PDF</summary><textarea readonly style="min-height:180px">${esc(p.texte)}</textarea></details>
+        <div class="ligne"><button class="btn lumiere" data-a="pdf-histoire" ${P.enCours ? "disabled" : ""}>📄 Reprendre l'histoire du PDF</button><button class="btn" data-a="proposer" ${P.enCours ? "disabled" : ""}>✨ Ou 6 variantes inspirées du PDF</button></div>` : ""}
+      </div>`; }
     const props = S.propositions.length ? `
       <div class="ligne" style="margin:30px 0 14px"><h2>Les 6 histoires</h2><span class="espace"></span><button class="btn" data-a="proposer" ${P.enCours ? "disabled" : ""}>↻ 6 autres propositions</button></div>
       <div class="grille g3">${S.propositions.map((h, k) => `
@@ -280,8 +289,8 @@ const VUES = {
           <p class="petit" style="color:var(--encre);opacity:.85">${esc(h.resume)}</p>
           <div class="puces">${(h.personnages || []).slice(0, 4).map(p => `<span class="puce">${esc(p.nom)}${p.role ? " · " + esc(p.role) : ""}</span>`).join("")}${h.ton ? `<span class="puce">${esc(h.ton)}</span>` : ""}</div>
         </button>`).join("")}</div>` : "";
-    return entete("Histoire", "Comment veux-tu <span class='dore'>choisir</span> ton histoire ?", "Trois façons de commencer. À chaque fois, je te propose 6 histoires : tu choisis celle qui te fait vibrer.") + `
-      <div class="grille g3" style="margin-bottom:18px">${modes.map(([id, ico, t, d]) => `<button class="choix mode ${m === id ? "sel" : ""}" data-a="mode" data-v="${id}"><span class="ico">${ico}</span><h3>${t}</h3><p class="petit">${d}</p></button>`).join("")}</div>
+    return entete("Histoire", "Comment veux-tu <span class='dore'>choisir</span> ton histoire ?", "Quatre façons de commencer. Je te propose 6 histoires (ou je reprends celle de ton PDF) : tu choisis celle qui te fait vibrer.") + `
+      <div class="grille g4" style="margin-bottom:18px">${modes.map(([id, ico, t, d]) => `<button class="choix mode ${m === id ? "sel" : ""}" data-a="mode" data-v="${id}"><span class="ico">${ico}</span><h3>${t}</h3><p class="petit">${d}</p></button>`).join("")}</div>
       ${panneau}
       ${P.enCours && P.tache === "histoire" ? `<div class="carte attente" style="margin-top:18px"><div class="spin"></div>${esc(P.message || "J'écris tes histoires…")}</div>` : ""}
       ${props}`;
@@ -655,6 +664,7 @@ async function proposer(interne = false) {
     let source = "";
     if (m === "lien") source = `Recrée À TA FAÇON l'histoire de cette vidéo, dans LE MÊME STYLE (même ambiance, même rythme, même type d'accroche et de structure), mais avec de NOUVEAUX personnages, de nouveaux noms et une intrigue renouvelée. Ne copie rien mot pour mot.\nAnalyse de la vidéo : ${JSON.stringify(S.source.analyse)}`;
     if (m === "phrase") source = `Imagine 6 histoires différentes à partir de cette idée de l'utilisateur : « ${S.source.phrase.trim()} ». Explore 6 angles vraiment différents (genres, tons, rebondissements).`;
+    if (m === "pdf") { if (!S.prod.pdf) { toast("Dépose d'abord ton PDF.", "err"); return; } source = `Propose 6 variantes d'histoire inspirées du document ci-dessous : même univers, même style et même ton, avec des angles et rebondissements différents.${textePDF()}`; }
     if (m === "invente") source = `Invente 6 histoires originales et très captivantes${S.source.genres.length ? ", dans ces genres : " + S.source.genres.join(", ") : ", de genres variés"}.`;
     const deja = S.propositions.map(h => h.titre).filter(Boolean);
     const r = await IA.json(`Tu es un showrunner de séries vidéo courtes à succès sur les réseaux sociaux.
@@ -1469,7 +1479,7 @@ function textePDF() {
   if (!p?.texte) return "";
   return `\n\nDOCUMENT DE L'UTILISATRICE (PDF « ${p.nom} ») — IL FAIT FOI : reprends fidèlement son histoire, ses personnages (noms, descriptions), son découpage en scènes, ses dialogues et ses prompts.\n<<<DOCUMENT\n${p.texte.slice(0, 30000)}\nDOCUMENT>>>\n`;
 }
-async function importerPDF(f) {
+async function importerPDF(f, depuis = "production") {
   toast("Je lis ton PDF…");
   let r;
   try { r = await lirePDF(f); } catch (e) { toast("PDF illisible : " + (e?.message || e), "err"); return; }
@@ -1479,7 +1489,22 @@ async function importerPDF(f) {
   journal(`📄 PDF « ${f.name} » lu : ${r.pages} page(s), ${r.texte.length} caractères.`);
   toast(`📄 PDF lu : ${r.pages} page(s).`, "ok");
   await rendre();
-  await utiliserPDF();
+  if (depuis === "histoire") await histoireDepuisPDF(); else await utiliserPDF();
+}
+async function histoireDepuisPDF() {
+  if (!S.prod.pdf) return;
+  if (!IA.connecte()) { try { await IA.connecter(); } catch (e) { toast(e.message, "err"); return; } }
+  P.enCours = true; P.tache = "histoire"; P.message = "Je lis ton PDF et j'en tire l'histoire…"; await rendre();
+  try {
+    const h = await IA.json(`Voici le document de l'utilisatrice. Résume FIDÈLEMENT son histoire, sans rien inventer ni changer (garde ses noms, son titre s'il y en a un, son univers).${textePDF()}
+Format : {"titre": "le titre du document, ou un titre fidèle", "accroche": "une phrase choc tirée de l'histoire", "resume": "3 à 4 phrases", "genre": "...", "ton": "...", "personnages": [{"nom": "...", "role": "..."}]} — en français.`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
+    const hist = h.histoire || h;
+    if (!hist?.titre) throw new Error("Je n'ai pas réussi à tirer l'histoire du PDF, réessaie.");
+    S.propositions = [{ ...hist, genre: hist.genre || "Ton PDF" }]; S.choix = 0;
+    sauver();
+    toast("Histoire du PDF sélectionnée ✓ Tes prompts seront repris tels quels en production.", "ok", 6000);
+  } catch (e) { toast(e.message, "err"); }
+  finally { P.enCours = false; await rendre(); }
 }
 async function utiliserPDF() {
   if (!S.prod.pdf) return;
@@ -1566,6 +1591,7 @@ const A = {
   "atelier-dossier": () => surveillerChoisir(),
   "pdf-retirer": async () => { S.prod.pdf = null; sauver(); await rendre(); toast("PDF retiré. « Réécrire le scénario » repartira de l'histoire choisie."); },
   "pdf-utiliser": () => utiliserPDF(),
+  "pdf-histoire": () => histoireDepuisPDF(),
   "perso-format": async el => { S.persoFormat = el.dataset.v; sauver(); await rendre(); },
   "atelier-envoyer": () => atelierEnvoyer(aFaireChrome()),
   "atelier-phrase": () => copier(phraseConnexion(), "Phrase copiée : colle-la dans une conversation Claude sur ton ordinateur (avec Claude in Chrome)."),
@@ -1649,7 +1675,7 @@ document.addEventListener("change", async e => {
   const type = el.dataset.import;
   try {
     if (type === "source") { P.fichierSource = f; S.source.fichierNom = f.name; S.source.analyse = null; sauver(); await rendre(); return; }
-    if (type === "pdf") { el.value = ""; await importerPDF(f); return; }
+    if (type === "pdf" || type === "pdf-histoire") { el.value = ""; await importerPDF(f, type === "pdf-histoire" ? "histoire" : "production"); return; }
     await importerFichier(type, k, f);
     toast("Fichier importé ✓", "ok");
   } catch (er) { toast("Import impossible : " + er.message, "err"); }
@@ -1667,7 +1693,7 @@ document.addEventListener("drop", async e => {
   const d = e.target.closest(".depot"); if (!d) return;
   e.preventDefault(); d.classList.remove("survol");
   const f = e.dataTransfer.files?.[0];
-  if (d.dataset.depot === "pdf") { if (!f || !/pdf$/i.test(f.type || f.name)) { toast("Dépose un fichier PDF.", "err"); return; } await importerPDF(f); return; }
+  if (/^pdf/.test(d.dataset.depot || "")) { if (!f || !/pdf$/i.test(f.type || f.name)) { toast("Dépose un fichier PDF.", "err"); return; } await importerPDF(f, d.dataset.depot === "pdf-histoire" ? "histoire" : "production"); return; }
   if (!f || !f.type.startsWith("video")) { toast("Dépose un fichier vidéo.", "err"); return; }
   P.fichierSource = f; S.source.fichierNom = f.name; S.source.analyse = null; sauver(); await rendre();
 });
