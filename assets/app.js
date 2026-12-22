@@ -197,7 +197,7 @@ const entete = (k, titre, sous) => `<div class="entete"><span class="kicker">Ét
 
 const VUES = {
   accueil() {
-    const mosa = STYLES.filter((_, i) => i % 4 === 0).map(s => `<div>${vignetteStyle(s)}</div>`).join("");
+    const mosa = STYLES.filter((_, i) => i % 4 === 0).map(s => `<div><img src="${s.img}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block"></div>`).join("");
     const co = IA.connecte();
     return `
     ${S.etapeMax > 0 ? `<div class="bandeau-reprise"><span style="font-size:22px">⟲</span><div class="espace"><b>Ton travail a été restauré.</b><div class="petit">Sauvegarde automatique du ${new Date(S.majLe).toLocaleString("fr-FR")} — « ${esc(histoire()?.titre || "série sans titre")} ».</div></div><button class="btn lumiere" data-a="aller" data-i="${S.etapeMax}">Reprendre à l'étape ${S.etapeMax + 1}</button></div>` : ""}
@@ -208,14 +208,14 @@ const VUES = {
         <p class="lede">Choisis une histoire, une langue, un style et un format. Annie écrit le scénario, crée tes personnages, leurs images de référence et chaque scène vidéo. Tu vérifies côte à côte, tu valides, et le montage se fait tout seul — sous-titres, titre et couverture compris.</p>
         <div class="etapes-liste">
           <div>Histoire depuis un lien, une phrase ou inventée — 6 propositions</div>
-          <div>5 langues, 64 styles d'image, formats et durée libres</div>
+          <div>5 langues, 63 styles d'image, formats et durée libres</div>
           <div>Personnages, images de référence et scènes générés pour toi</div>
           <div>Image et vidéo côte à côte, modifiables avant validation</div>
           <div>Montage auto : blancs coupés, transitions, sous-titres</div>
           <div>3 titres, 3 couvertures 3:4, enregistrement dans ton dossier</div>
         </div>
       </div>
-      <div class="vitrine"><div class="mosa">${mosa}${mosa}</div><p class="leg">64 styles d'image : du cinéma réaliste au pixel art, de l'aquarelle au cyberpunk.</p></div>
+      <div class="vitrine"><div class="mosa">${mosa}${mosa}</div><p class="leg">63 styles d'image : de l'Original au Cyberpunk néon, du Cristal au Pixel art.</p></div>
     </section>
 
     <div class="grille g2" style="margin-top:30px">
@@ -305,14 +305,14 @@ const VUES = {
 
   style() {
     const filtre = (P.filtreStyle || "").toLowerCase();
-    return entete("Style d'image", "Choisis ton <span class='dore'>style</span> parmi 64", "Chaque vignette montre l'esprit du style. Tu peux aussi demander à l'IA de créer de vrais aperçus.") + `
-      <div class="ligne" style="margin-bottom:16px"><input type="text" id="filtre-style" placeholder="Rechercher un style (anime, néon, aquarelle…)" value="${esc(P.filtreStyle || "")}" style="max-width:380px">
-      <span class="espace"></span>${S.style ? `<span class="puce">Choisi : ${esc(styleCourant().nom)}</span>` : ""}<button class="btn" data-a="apercus" ${P.enCours ? "disabled" : ""}>✦ Créer les aperçus avec l'IA</button></div>
+    return entete("Style d'image", "Choisis ton <span class='dore'>style</span> parmi 63", "Chaque image montre le rendu du style. Survole-la pour lire sa description.") + `
+      <div class="ligne" style="margin-bottom:16px"><input type="text" id="filtre-style" placeholder="Rechercher un style (cristal, néon, Pixar, chats…)" value="${esc(P.filtreStyle || "")}" style="max-width:380px">
+      <span class="espace"></span>${S.style ? `<span class="puce">Choisi : ${esc(styleCourant()?.nom || "")}</span>` : ""}</div>
       ${S.source.analyse?.style_suggere && STYLES.find(s => s.id === S.source.analyse.style_suggere) ? `<p class="petit" style="margin-bottom:12px">💡 D'après la vidéo analysée, je te conseille : <b>${esc(STYLES.find(s => s.id === S.source.analyse.style_suggere).nom)}</b></p>` : ""}
-      <div class="grille g8">${STYLES.filter(s => !filtre || s.nom.toLowerCase().includes(filtre) || s.prompt.includes(filtre)).map(s => `
-        <button class="choix style-c ${S.style === s.id ? "sel" : ""}" data-a="pose" data-champ="style" data-v="${s.id}" title="${esc(s.prompt)}">
-          <span class="vis">${P.apercus.get(s.id) ? `<img src="${P.apercus.get(s.id)}" alt="">` : vignetteStyle(s)}</span>
-          <span class="lib"><small>N° ${String(s.num).padStart(2, "0")}</small>${esc(s.nom)}</span>
+      <div class="grille g8">${STYLES.filter(s => !filtre || (s.nom + " " + s.desc + " " + s.ideal).toLowerCase().includes(filtre)).map(s => `
+        <button class="choix style-c ${S.style === s.id ? "sel" : ""}" data-a="pose" data-champ="style" data-v="${s.id}" title="${esc(s.long || s.desc)}">
+          <span class="vis"><img src="${s.img}" alt="${esc(s.nom)}" loading="lazy"></span>
+          <span class="lib"><small>N° ${String(s.num).padStart(2, "0")}${s.ideal ? " · " + esc(s.ideal) : ""}</small>${esc(s.nom)}</span>
         </button>`).join("")}</div>`;
   },
 
@@ -1721,6 +1721,7 @@ function reparer(p) {
     if (!modelesImage().some(m => m.id === r.ia.image)) r.ia.image = "chatgpt-chrome";
     if (!modelesVideo().some(m => m.id === r.ia.video)) { r.ia.video = "grok-chrome"; r.ia.secondes = 10; }
   }
+  if (r.style && !STYLES.some(x => x.id === r.style)) r.style = "";
   let interrompu = false;
   r.prod.persos.forEach(x => { if (x.etat === "encours") { x.etat = "attente"; interrompu = true; } });
   r.prod.scenes.forEach(x => { if (x.imgEtat === "encours") { x.imgEtat = "attente"; interrompu = true; } if (x.vidEtat === "encours") { x.vidEtat = "attente"; interrompu = true; } });
