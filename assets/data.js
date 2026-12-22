@@ -2,11 +2,11 @@
 "use strict";
 
 const LANGUES = [
-  { id: "fr", nom: "Français", natif: "Français", drapeau: "FR", ia: "French" },
-  { id: "en", nom: "Anglais", natif: "English", drapeau: "EN", ia: "English" },
-  { id: "de", nom: "Allemand", natif: "Deutsch", drapeau: "DE", ia: "German" },
-  { id: "es", nom: "Espagnol", natif: "Español", drapeau: "ES", ia: "Spanish" },
-  { id: "pt", nom: "Portugais", natif: "Português", drapeau: "PT", ia: "Portuguese" }
+  { id: "fr", nom: "Français", natif: "Français", drapeau: "FR", ia: "French", img: "assets/langues/fr.jpg", exemple: "T'es sérieux, là ? C'est mon gâteau !" },
+  { id: "en", nom: "Anglais", natif: "English", drapeau: "EN", ia: "English", img: "assets/langues/en.jpg", exemple: "Bro, for real? That's MY cake!" },
+  { id: "de", nom: "Allemand", natif: "Deutsch", drapeau: "DE", ia: "German", img: "assets/langues/de.jpg", exemple: "Alter, echt jetzt? Das ist MEIN Kuchen!" },
+  { id: "es", nom: "Espagnol", natif: "Español", drapeau: "ES", ia: "Spanish", img: "assets/langues/es.jpg", exemple: "¿En serio, tío? ¡Es MI tarta!" },
+  { id: "pt", nom: "Portugais", natif: "Português", drapeau: "PT", ia: "Portuguese", img: "assets/langues/pt.jpg", exemple: "Sério, mano? Esse bolo é MEU!" }
 ];
 
 /* Les 63 styles d'Expert Prompt V4.2 : nom, description, idéal pour, rendu (consigne pour les IA) et image d'exemple. */

@@ -298,9 +298,9 @@ const VUES = {
 
   langue() {
     return entete("Langue", "Dans quelle <span class='dore'>langue</span> ?", "Dialogues, voix, sous-titres et textes à l'écran seront dans cette langue.") + `
-      <div class="grille g4">${LANGUES.map(l => `<button class="choix ${S.langue === l.id ? "sel" : ""}" data-a="pose" data-champ="langue" data-v="${l.id}" style="padding:26px">
-        <span style="font-family:var(--f-titre);font-size:54px;line-height:1" class="dore">${l.drapeau}</span>
-        <h3 style="margin-top:10px">${l.nom}</h3><p class="petit">${l.natif}</p></button>`).join("")}</div>`;
+      <div class="grille g3">${LANGUES.map(l => `<button class="choix langue-c ${S.langue === l.id ? "sel" : ""}" data-a="pose" data-champ="langue" data-v="${l.id}">
+        <span class="vis"><img src="${l.img}" alt="${esc(l.nom)}" loading="lazy"></span>
+        <span class="corps"><h3>${l.nom} <span class="petit">· ${l.natif}</span></h3><q class="petit">${esc(l.exemple)}</q></span></button>`).join("")}</div>`;
   },
 
   style() {
