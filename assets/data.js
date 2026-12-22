@@ -164,7 +164,7 @@ const STYLES_TEXTE = [
 
 /* Moteurs IA. Grok n'est utilisé QUE pour le texte (jamais Grok Imagine). */
 const MOTEURS_TEXTE = {
-  claude: { nom: "Claude", sous: "Anthropic", modeles: ["claude-sonnet-4-5", "claude-opus-4-5", "claude-sonnet-4", "claude-3-7-sonnet"] },
+  claude: { nom: "Claude", sous: "Anthropic", modeles: ["claude-sonnet-4-5", "claude-opus-4-5", "claude-sonnet-4"] },
   gpt: { nom: "ChatGPT", sous: "OpenAI", modeles: ["gpt-5.1", "gpt-5", "gpt-4.1", "gpt-4o"] },
   grok: { nom: "Grok", sous: "xAI · écrit le scénario", modeles: ["x-ai/grok-4", "grok-4", "x-ai/grok-3", "grok-3", "grok-beta"] }
 };

@@ -12,6 +12,12 @@ const IA = (() => {
   function connecte() { try { return dispo() && puter.auth.isSignedIn(); } catch (e) { return false; } }
   async function utilisateur() { try { return await puter.auth.getUser(); } catch (e) { return null; } }
 
+  /* Crédit Puter épuisé : on s'arrête tout de suite avec un message clair. */
+  const MSG_CREDIT = "Ton crédit Puter est épuisé : Puter refuse de faire travailler l'IA tant que le compte n'est pas rechargé (« Upgrade Now » sur puter.com). Solution gratuite : utilise la version artefact d'Annie Studio, où Claude écrit avec ton abonnement Claude.";
+  function texteErreur(e) { try { return [e?.message, e?.error?.message, e?.error?.code, e?.code, typeof e === "string" ? e : JSON.stringify(e)].filter(Boolean).join(" "); } catch (x) { return String(e); } }
+  function creditEpuise(e) { return /insufficient|funding|low.?balance|balance|credit|upgrade|payment.?required|\b402\b|quota/i.test(texteErreur(e)); }
+  function erreurClaire(e, prefixe) { if (creditEpuise(e)) { const x = new Error(MSG_CREDIT); x.credit = true; return x; } return new Error(prefixe + (e?.message || e?.error?.message || texteErreur(e) || "erreur")); }
+
   function texteDe(r) {
     if (r == null) return "";
     if (typeof r === "string") return r;
@@ -37,9 +43,9 @@ const IA = (() => {
         const t = texteDe(r);
         if (t && t.trim()) return { texte: t, modele: m };
         derniere = new Error("Réponse vide");
-      } catch (e) { derniere = e; }
+      } catch (e) { derniere = e; if (creditEpuise(e)) break; }
     }
-    throw new Error("L'IA n'a pas répondu : " + (derniere?.message || derniere?.error?.message || JSON.stringify(derniere || {})));
+    throw erreurClaire(derniere || {}, "L'IA n'a pas répondu : ");
   }
 
   function lireJSON(t) {
@@ -60,7 +66,7 @@ const IA = (() => {
     const consigne = prompt + "\n\nRéponds UNIQUEMENT avec du JSON valide, sans texte autour, sans balises markdown.";
     let err;
     for (let essai = 0; essai < 2; essai++) {
-      try { const r = await discuter(consigne, opts); return lireJSON(r.texte); } catch (e) { err = e; }
+      try { const r = await discuter(consigne, opts); return lireJSON(r.texte); } catch (e) { err = e; if (e.credit) break; }
     }
     throw err;
   }
@@ -97,7 +103,8 @@ const IA = (() => {
     try { r = await puter.ai.txt2img(prompt, opts); }
     catch (e) {
       const o2 = { model: modele };
-      r = await puter.ai.txt2img(prompt, o2).catch(e2 => { throw new Error("Image refusée : " + (e2?.message || e?.message || "erreur")); });
+      if (creditEpuise(e)) throw erreurClaire(e, "");
+      r = await puter.ai.txt2img(prompt, o2).catch(e2 => { throw erreurClaire(e2, "Image refusée : "); });
     }
     return versBlob(r);
   }
@@ -118,9 +125,9 @@ const IA = (() => {
         const r = await puter.ai.txt2vid(prompt, essais[i]);
         const blob = await versBlob(r);
         return { blob, mode: i === 0 && ref ? "image+texte" : "texte" };
-      } catch (e) { err = e; }
+      } catch (e) { err = e; if (creditEpuise(e)) break; }
     }
-    throw new Error("Vidéo refusée : " + (err?.message || err?.error?.message || "erreur inconnue"));
+    throw erreurClaire(err || {}, "Vidéo refusée : ");
   }
 
   async function transcrire(blob) {

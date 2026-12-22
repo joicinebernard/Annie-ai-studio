@@ -80,7 +80,7 @@ function toast(msg, type = "", ms = 4200) {
   const t = document.createElement("div");
   t.className = "toast " + type; t.textContent = msg;
   $("#toasts").append(t);
-  setTimeout(() => t.remove(), ms);
+  setTimeout(() => t.remove(), Math.max(ms, String(msg).length * 55));
 }
 function fenetre(html, { tiroir = false } = {}) {
   fermer();
