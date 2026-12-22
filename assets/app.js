@@ -354,6 +354,7 @@ const VUES = {
           ${pr.bible ? `<button class="btn fantome danger mini" data-a="reecrire">Réécrire le scénario</button>` : ""}
         </div>
         <div class="ligne"><span class="petit"><b>Format des images de personnages :</b></span><span class="chips">${FORMATS_PERSO.map(f => `<button class="chip ${S.persoFormat === f ? "sel" : ""}" data-a="perso-format" data-v="${f}">${f}</button>`).join("")}</span><span class="petit">· scènes et vidéos : ${esc(S.format)}</span></div>
+        ${vuePDF()}
         ${vueAtelier()}
         <div class="journal" id="journal">${P.journal.map(l => `<div>${esc(l)}</div>`).join("") || "<div>Prête. Dès que tu lances, je te raconte ce que je fais ici.</div>"}</div>
       </div>
@@ -722,13 +723,14 @@ ${S.source.analyse ? "INSPIRATION (même style, nouveaux personnages) : " + JSON
 
 async function ecrireScenario() {
   const N = nbScenes(), sec = S.ia.secondes, l = langueCourante();
-  journal(`J'écris la bible de la série (${N} scènes de ${sec} s)…`);
+  const doc = textePDF();
+  journal(doc ? `Je lis ton PDF « ${S.prod.pdf.nom} » et j'en tire la bible de la série…` : `J'écris la bible de la série (${N} scènes de ${sec} s)…`);
   const bible = await IA.json(`Tu es scénariste et directeur artistique d'une série vidéo courte.
-${contexte()}
-Durée totale visée : ${S.duree.s} secondes, découpée en EXACTEMENT ${N} scènes d'environ ${sec} secondes.
+${contexte()}${doc}
+Durée totale visée : ${S.duree.s} secondes, découpée en ${doc ? `autant de scènes que le DOCUMENT en définit, dans son ordre (s'il n'en définit pas : EXACTEMENT ${N} scènes)` : `EXACTEMENT ${N} scènes`} d'environ ${sec} secondes.
 Crée la bible : personnages principaux (2 à 5) avec une description physique TRÈS précise et constante (âge, visage, cheveux, morphologie, peau, signes distinctifs) et une tenue fixe, puis le plan des ${N} scènes.
 Pour "temps" : si la scène commence après une ellipse temporelle, écris le texte à afficher en ${l.ia} (ex. "1 week later"), sinon "".
-Format : {"titre": "...", "synopsis": "3 phrases en français", "personnages": [{"id": "p1", "nom": "...", "role": "...", "age": "...", "apparence": "description physique détaillée en anglais", "tenue": "tenue en anglais", "personnalite": "...", "voix": "type de voix en anglais"}], "plan": [{"n": 1, "resume": "en français", "temps": ""}]}`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
+Format : {"titre": "...", "synopsis": "3 phrases en français", "personnages": [{"id": "p1", "nom": "...", "role": "...", "age": "...", "apparence": "description physique détaillée en anglais", "tenue": "tenue en anglais", "personnalite": "...", "voix": "type de voix en anglais"${doc ? `, "prompt_image": "le prompt d'image de ce personnage recopié TEL QUEL depuis le DOCUMENT s'il y en a un, sinon \"\""` : ""}}], "plan": [{"n": 1, "resume": "en français", "temps": ""}]}`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
   if (!bible.plan?.length || !bible.personnages?.length) throw new Error("Bible incomplète, réessaie.");
   S.prod.bible = { titre: bible.titre, synopsis: bible.synopsis, plan: bible.plan };
   S.prod.persos = bible.personnages.map(p => ({ ...p, id: p.id || uid(), img: "", etat: "attente" }));
@@ -740,7 +742,7 @@ Format : {"titre": "...", "synopsis": "3 phrases en français", "personnages": [
     const morceau = bible.plan.slice(a, a + lot);
     journal(`J'écris le détail des scènes ${a + 1} à ${a + morceau.length}…`);
     const r = await IA.json(`Tu es scénariste et réalisateur. Écris le détail de ces scènes.
-${contexte()}
+${contexte()}${doc}${doc ? "\nPour ces scènes, si le DOCUMENT donne des prompts d'image, d'animation ou des dialogues, recopie-les TELS QUELS dans prompt_image, prompt_video et dialogue (sans traduire, résumer ni compléter), et mets \"du_document\": true. Sinon écris-les toi-même et mets \"du_document\": false." : ""}
 PERSONNAGES : ${JSON.stringify(S.prod.persos.map(({ id, nom, role, apparence, tenue, voix }) => ({ id, nom, role, apparence, tenue, voix })))}
 SYNOPSIS : ${bible.synopsis}
 PLAN COMPLET : ${bible.plan.map(p => p.n + ". " + p.resume).join(" | ")}
@@ -760,7 +762,7 @@ function versScene(s, k, plan) {
   return {
     id: uid(), n: k + 1, titre: s.titre || "", decor: s.decor || "", persos: s.personnages || [], action: s.action || "",
     locuteur: s.locuteur || "", dialogue: s.dialogue || "", emotion: s.emotion || "", transition: TRANSITIONS.some(t => t.id === s.transition) ? s.transition : (k ? "fade" : "cut"),
-    temps: s.temps || plan?.[k]?.temps || "", promptImage: s.prompt_image || s.action || "", promptVideo: s.prompt_video || s.action || "",
+    temps: s.temps || plan?.[k]?.temps || "", promptImage: s.prompt_image || s.action || "", promptVideo: s.prompt_video || s.action || "", duDocument: s.du_document === true,
     img: "", vid: "", local: false, imgEtat: "attente", vidEtat: "attente", valide: false, consigne: ""
   };
 }
@@ -770,12 +772,15 @@ function descPersos(ids) {
   return ps.map(p => `${p.nom}: ${p.apparence}; wearing ${p.tenue}`).join(" | ");
 }
 function promptPerso(p) {
+  if (p.prompt_image && p.prompt_image.trim()) return p.prompt_image.trim();
   return `${styleCourant().prompt}. Character reference sheet of ${p.nom}, ${p.age || ""}: ${p.apparence}. Wearing ${p.tenue}. Full body standing pose and expressive face close-up, plain neutral background, consistent character design, cinematic lighting. Image format ${S.persoFormat || "3:4"}. No text, no watermark.`;
 }
 function promptImage(s) {
+  if (s.duDocument && s.promptImage) return s.promptImage;
   return `${styleCourant().prompt}. ${s.promptImage}. Characters (keep exactly the same look): ${descPersos(s.persos)}. Setting: ${s.decor}. ${orientation()} ${S.format} composition, cinematic framing. No text, no letters, no watermark, no subtitles.`;
 }
 function promptVideo(s) {
+  if (s.duDocument && s.promptVideo) return s.promptVideo;
   const l = langueCourante(), loc = S.prod.persos.find(p => p.id === s.locuteur);
   const parole = s.dialogue ? `${loc ? loc.nom + " (" + (loc.voix || "natural voice") + ")" : "A narrator"} says in ${l.ia}, clearly and naturally: "${s.dialogue}"` : "No dialogue, only ambient sound.";
   return `${s.promptVideo}. ${parole} Visual style: ${styleCourant().prompt}. Start exactly from the reference image and keep the characters identical: ${descPersos(s.persos)}. No subtitles, no on-screen text.`;
@@ -1431,6 +1436,70 @@ function vueAtelierArtefact() {
   </div>`;
 }
 
+
+/* ======================================================================
+   PDF DE PROMPTS : le texte du PDF devient la base du scénario (prompts recopiés tels quels)
+   ====================================================================== */
+let lecteurPDFP = null;
+function chargerScript(src) {
+  return new Promise((ok, ko) => { const x = document.createElement("script"); x.src = src; x.onload = ok; x.onerror = () => ko(new Error("Lecteur PDF introuvable")); document.head.append(x); });
+}
+function lecteurPDF() {
+  if (!lecteurPDFP) lecteurPDFP = (async () => {
+    await chargerScript("assets/vendor/pdf.min.js");
+    await chargerScript("assets/vendor/pdf.worker.min.js");   // lecteur dans la page, sans worker externe
+    return window.pdfjsLib;
+  })().catch(e => { lecteurPDFP = null; throw e; });
+  return lecteurPDFP;
+}
+async function lirePDF(f) {
+  const lib = await lecteurPDF();
+  const doc = await lib.getDocument({ data: new Uint8Array(await f.arrayBuffer()), isEvalSupported: false, disableFontFace: true }).promise;
+  let texte = "";
+  for (let i = 1; i <= doc.numPages; i++) {
+    const c = await (await doc.getPage(i)).getTextContent();
+    let l = "";
+    for (const it of c.items) { l += it.str; if (it.hasEOL) { texte += l + "\n"; l = ""; } else if (it.str && !/\s$/.test(it.str)) l += ""; }
+    texte += l + "\n\n";
+  }
+  return { pages: doc.numPages, texte: texte.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim() };
+}
+function textePDF() {
+  const p = S.prod.pdf;
+  if (!p?.texte) return "";
+  return `\n\nDOCUMENT DE L'UTILISATRICE (PDF « ${p.nom} ») — IL FAIT FOI : reprends fidèlement son histoire, ses personnages (noms, descriptions), son découpage en scènes, ses dialogues et ses prompts.\n<<<DOCUMENT\n${p.texte.slice(0, 30000)}\nDOCUMENT>>>\n`;
+}
+async function importerPDF(f) {
+  toast("Je lis ton PDF…");
+  let r;
+  try { r = await lirePDF(f); } catch (e) { toast("PDF illisible : " + (e?.message || e), "err"); return; }
+  if (r.texte.length < 30) { toast("Ce PDF ne contient pas de texte lisible (c'est peut-être un scan). Exporte-le avec du texte sélectionnable.", "err", 8000); return; }
+  S.prod.pdf = { nom: f.name, pages: r.pages, caracteres: r.texte.length, texte: r.texte.slice(0, 60000), ts: Date.now() };
+  sauver();
+  journal(`📄 PDF « ${f.name} » lu : ${r.pages} page(s), ${r.texte.length} caractères.`);
+  toast(`📄 PDF lu : ${r.pages} page(s).`, "ok");
+  await rendre();
+  await utiliserPDF();
+}
+async function utiliserPDF() {
+  if (!S.prod.pdf) return;
+  if (P.enCours) { toast("Mets d'abord la production en pause, puis clique « Construire depuis le PDF ».", "err", 7000); return; }
+  if (S.prod.scenes.length && !(await confirmer("Repartir de ce PDF ?", "Le scénario actuel, ses personnages et ses médias seront remplacés par une version construite à partir de ton PDF (prompts recopiés tels quels).", "Construire depuis le PDF"))) return;
+  S.prod = { lance: false, bible: null, persos: [], scenes: [], pdf: S.prod.pdf };
+  sauver(); await rendre(); pilote();
+}
+function vuePDF() {
+  const p = S.prod.pdf;
+  return `<div class="carte pile" style="background:var(--creux)">
+    <div class="ligne"><h3>📄 Partir d'un PDF de prompts</h3><span class="espace"></span>${p ? `<span class="statut ok">PDF utilisé ✓</span>` : `<span class="petit">facultatif</span>`}</div>
+    <p class="petit">Dépose ton PDF (scénario, prompts des personnages, des scènes, des animations, dialogues). Claude reprend ton découpage et recopie tes prompts tels quels.</p>
+    <label class="depot" data-depot="pdf"><input type="file" accept="application/pdf,.pdf" data-import="pdf">
+      <b>${p ? "📄 " + esc(p.nom) + " · " + p.pages + " page(s) · " + p.caracteres + " caractères" : "Dépose ton PDF ici ou clique pour le choisir"}</b>${p ? `<br><span class="petit">Clique pour en choisir un autre</span>` : ""}</label>
+    ${p ? `<details class="prompts"><summary>Voir le texte lu dans le PDF</summary><textarea readonly style="min-height:180px">${esc(p.texte)}</textarea></details>
+    <div class="ligne"><button class="btn" data-a="pdf-utiliser" ${P.enCours ? "disabled" : ""}>↻ Construire depuis le PDF</button><button class="btn mini fantome danger" data-a="pdf-retirer">Retirer le PDF</button></div>` : ""}
+  </div>`;
+}
+
 /* ======================================================================
    ÉVÉNEMENTS
    ====================================================================== */
@@ -1457,7 +1526,7 @@ const A = {
   pause: () => { P.pause = true; journal("Pause demandée : je termine la tâche en cours…"); toast("Pause : je termine la tâche en cours puis je m'arrête."); },
   reecrire: async () => {
     if (!(await confirmer("Réécrire le scénario ?", "Les scènes, personnages et médias actuels seront remplacés par une nouvelle version.", "Réécrire"))) return;
-    S.prod = { lance: false, bible: null, persos: [], scenes: [] }; sauver(); await rendre(); pilote();
+    S.prod = { lance: false, bible: null, persos: [], scenes: [], pdf: S.prod.pdf || null }; sauver(); await rendre(); pilote();
   },
   "tout-valider": async () => { let n = 0; S.prod.scenes.forEach(s => { if (s.img && (s.vid || s.local)) { s.valide = true; n++; } }); sauver(); await rendre(); toast(n + " scène(s) validée(s)."); },
   valider: async el => { const s = S.prod.scenes[+el.dataset.i]; s.valide = !s.valide; sauver(); await rendreScene(s); },
@@ -1495,6 +1564,8 @@ const A = {
   copier: el => { const k = +el.dataset.i, t = el.dataset.t; copier(t === "perso" ? promptPerso(S.prod.persos[k]) : t === "img" ? promptImage(S.prod.scenes[k]) : promptVideo(S.prod.scenes[k]), "Prompt copié."); },
   telecharger: async el => { const k = +el.dataset.i, t = el.dataset.t; const cle = t === "perso" ? S.prod.persos[k].img : S.prod.scenes[k].img; const b = await Store.fichier(cle); if (b) await ecrire(null, nomAnnie(t, k, b), b); },
   "atelier-dossier": () => surveillerChoisir(),
+  "pdf-retirer": async () => { S.prod.pdf = null; sauver(); await rendre(); toast("PDF retiré. « Réécrire le scénario » repartira de l'histoire choisie."); },
+  "pdf-utiliser": () => utiliserPDF(),
   "perso-format": async el => { S.persoFormat = el.dataset.v; sauver(); await rendre(); },
   "atelier-envoyer": () => atelierEnvoyer(aFaireChrome()),
   "atelier-phrase": () => copier(phraseConnexion(), "Phrase copiée : colle-la dans une conversation Claude sur ton ordinateur (avec Claude in Chrome)."),
@@ -1578,6 +1649,7 @@ document.addEventListener("change", async e => {
   const type = el.dataset.import;
   try {
     if (type === "source") { P.fichierSource = f; S.source.fichierNom = f.name; S.source.analyse = null; sauver(); await rendre(); return; }
+    if (type === "pdf") { el.value = ""; await importerPDF(f); return; }
     await importerFichier(type, k, f);
     toast("Fichier importé ✓", "ok");
   } catch (er) { toast("Import impossible : " + er.message, "err"); }
@@ -1594,7 +1666,9 @@ document.addEventListener("dragleave", e => { e.target.closest?.(".depot")?.clas
 document.addEventListener("drop", async e => {
   const d = e.target.closest(".depot"); if (!d) return;
   e.preventDefault(); d.classList.remove("survol");
-  const f = e.dataTransfer.files?.[0]; if (!f || !f.type.startsWith("video")) { toast("Dépose un fichier vidéo.", "err"); return; }
+  const f = e.dataTransfer.files?.[0];
+  if (d.dataset.depot === "pdf") { if (!f || !/pdf$/i.test(f.type || f.name)) { toast("Dépose un fichier PDF.", "err"); return; } await importerPDF(f); return; }
+  if (!f || !f.type.startsWith("video")) { toast("Dépose un fichier vidéo.", "err"); return; }
   P.fichierSource = f; S.source.fichierNom = f.name; S.source.analyse = null; sauver(); await rendre();
 });
 
