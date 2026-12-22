@@ -363,7 +363,6 @@ const VUES = {
           ${pr.bible ? `<button class="btn fantome danger mini" data-a="reecrire">Réécrire le scénario</button>` : ""}
         </div>
         <div class="ligne"><span class="petit"><b>Format des images de personnages :</b></span><span class="chips">${FORMATS_PERSO.map(f => `<button class="chip ${S.persoFormat === f ? "sel" : ""}" data-a="perso-format" data-v="${f}">${f}</button>`).join("")}</span><span class="petit">· scènes et vidéos : ${esc(S.format)}</span></div>
-        ${vuePDF()}
         ${vueAtelier()}
         <div class="journal" id="journal">${P.journal.map(l => `<div>${esc(l)}</div>`).join("") || "<div>Prête. Dès que tu lances, je te raconte ce que je fais ici.</div>"}</div>
       </div>
