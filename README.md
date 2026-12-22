@@ -25,6 +25,14 @@ Les images (ChatGPT) et les vidéos (**Grok Bot**, puis Grok Imagine seulement q
 
 Toujours disponibles : **← Retour / Continuer →**, frise des étapes cliquable, **Nouvelle série**, **Mes séries**, et **sauvegarde automatique** (coupure, batterie vide, veille : on reprend où on en était).
 
+## Version artefact Claude
+
+`artefact/index.html` est la même application, en artefact Claude (https://claude.ai/artifact/H4B66d6XWJ9zSpDNVZRBCG) :
+Claude écrit directement (pas de compte Puter) ; la sauvegarde et les fichiers sont dans l'artefact ;
+l'atelier passe par sa base (`atelier/job`, `atelier/statut`, `resultats/<clé>`) : Claude in Chrome y dépose chaque image et clip,
+et l'artefact les range tout seul. L'export se fait par téléchargements confirmés.
+Fichiers propres à l'artefact : `assets/store-artefact.js`, `assets/ai-artefact.js` (le reste est partagé avec le site).
+
 ## Lancer
 
 Ouvrir `index.html` via un serveur web (ex. GitHub Pages, ou `python3 -m http.server` puis http://localhost:8000).

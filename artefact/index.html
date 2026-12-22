@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Annie Studio — Fabrique de séries vidéo IA</title>
+<meta name="claude:search" content="Annie Studio est une fabrique de séries vidéo pas à pas : histoire, langue, 64 styles d'image, format, durée, production des personnages, images de référence et scènes, montage automatique, sous-titres, titre, couverture et export. On choisit et on valide chaque étape ; Claude pilote ChatGPT et Grok Bot dans Chrome pour créer les images et les clips. Design sombre façon nuit de cinéma, dégradé or, corail et rose.">
+<meta name="description" content="Annie Studio : de l'idée à la vidéo montée. Histoire, personnages, images de référence, scènes, montage, sous-titres, titre et couverture — guidé étape par étape.">
+<meta name="theme-color" content="#09080D">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23F2C46D'/%3E%3Cstop offset='.5' stop-color='%23FF7A59'/%3E%3Cstop offset='1' stop-color='%23FF4D8D'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M9 23 L16 8 L23 23 M12 18 H20' stroke='%231A0C10' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Manrope:wght@400;500;600;700;800&family=Montserrat:wght@600;800;900&family=Anton&family=Poppins:wght@700;800&family=Inter:wght@600&family=Playfair+Display:ital,wght@0,600;1,500;1,600&family=Courier+Prime:wght@700&family=Luckiest+Guy&family=Bebas+Neue&family=Caveat:wght@700&display=swap">
+<link rel="stylesheet" href="assets/app.css">
+<script>window.ANNIE_ARTEFACT = true; window.ANNIE_SLUG = "8203aaaf-d81e-4bde-92c5-114d93b20775"; window.ANNIE_URL = "https://claude.ai/artifact/H4B66d6XWJ9zSpDNVZRBCG";</script>
+</head>
+<body>
+<header class="haut">
+  <div class="haut-in">
+    <a class="marque" href="#" id="b-logo" aria-label="Annie Studio — accueil">
+      <span class="logo"><svg viewBox="0 0 20 20" fill="none" stroke="#1A0C10" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16 10 3l6 13M6.6 11h6.8"/></svg></span>
+      <span><b>Annie Studio</b><i>Fabrique de séries IA</i></span>
+    </a>
+    <span class="projet-nom" id="projet-nom"></span>
+    <span class="espace"></span>
+    <span class="sauve" id="sauve"><span>Sauvegardé</span></span>
+    <button class="btn fantome" type="button" id="b-series" title="Mes séries">▤ <span class="txt">Mes séries</span></button>
+    <button class="btn fantome rond" type="button" id="b-reglages" title="Réglages des IA" aria-label="Réglages des IA">⚙</button>
+    <button class="btn lumiere" type="button" id="b-nouvelle">＋ <span class="txt">Nouvelle série</span></button>
+  </div>
+  <nav class="frise" id="frise" aria-label="Étapes"></nav>
+  <div class="barre-prog"><i id="prog"></i></div>
+</header>
+
+<main id="vue" tabindex="-1"></main>
+
+<footer class="pied">
+  <div class="pied-in">
+    <button class="btn" type="button" id="b-retour">← Retour</button>
+    <span class="aide" id="aide"></span>
+    <button class="btn lumiere" type="button" id="b-continuer">Continuer →</button>
+  </div>
+</footer>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<div id="calques"></div>
+
+<script src="assets/data.js"></script>
+<script src="assets/visuals.js"></script>
+<script src="assets/store-artefact.js"></script>
+<script src="assets/ai-artefact.js"></script>
+<script src="assets/engine.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
