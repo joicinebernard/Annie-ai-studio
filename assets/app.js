@@ -278,7 +278,8 @@ const VUES = {
           <b>${p ? "📄 " + esc(p.nom) + " · " + p.pages + " page(s) · " + p.caracteres + " caractères" : "Dépose ton PDF ici ou clique pour le choisir"}</b><br>
           <span class="petit">${p ? "Clique pour en choisir un autre" : "Scénario, personnages, prompts d'images et d'animations, dialogues : le texte doit être sélectionnable."}</span></label>
         ${p ? `<details class="prompts"><summary>Voir le texte lu dans le PDF</summary><textarea readonly style="min-height:180px">${esc(p.texte)}</textarea></details>
-        <div class="ligne"><button class="btn lumiere" data-a="pdf-histoire" ${P.enCours ? "disabled" : ""}>📄 Reprendre l'histoire du PDF</button><button class="btn" data-a="proposer" ${P.enCours ? "disabled" : ""}>✨ Ou 6 variantes inspirées du PDF</button></div>` : ""}
+        <div class="ligne"><button class="btn lumiere" data-a="pdf-histoire" ${P.enCours ? "disabled" : ""}>📄 Reprendre l'histoire du PDF</button><button class="btn" data-a="proposer" ${P.enCours ? "disabled" : ""}>✨ Ou 6 variantes inspirées du PDF</button></div>
+        ${vueClaudeChrome()}` : ""}
       </div>`; }
     const props = S.propositions.length ? `
       <div class="ligne" style="margin:30px 0 14px"><h2>Les 6 histoires</h2><span class="espace"></span><button class="btn" data-a="proposer" ${P.enCours ? "disabled" : ""}>↻ 6 autres propositions</button></div>
@@ -365,6 +366,7 @@ const VUES = {
           ${pr.bible ? `<button class="btn fantome danger mini" data-a="reecrire">Réécrire le scénario</button>` : ""}
         </div>
         <div class="ligne"><span class="petit"><b>Format des images de personnages :</b></span><span class="chips">${FORMATS_PERSO.map(f => `<button class="chip ${S.persoFormat === f ? "sel" : ""}" data-a="perso-format" data-v="${f}">${f}</button>`).join("")}</span><span class="petit">· scènes et vidéos : ${esc(S.format)}</span></div>
+        ${vueClaudeChrome()}
         ${vueAtelier()}
         <div class="journal" id="journal">${P.journal.map(l => `<div>${esc(l)}</div>`).join("") || "<div>Prête. Dès que tu lances, je te raconte ce que je fais ici.</div>"}</div>
       </div>
@@ -1281,7 +1283,8 @@ function vueAtelier() {
     <p class="petit">Claude utilise ChatGPT et <b>Grok Bot</b> (puis Grok Imagine s'il n'y a plus de crédit) dans ton Chrome, avec tes abonnements. Chaque fichier qu'il télécharge arrive tout seul dans la bonne case.</p>
     <p class="petit"><b>1.</b> Autorise ton dossier Téléchargements · <b>2.</b> Copie les consignes et colle-les à Claude in Chrome · <b>3.</b> Laisse faire, puis vérifie et valide chaque scène.</p>
     ${ok ? `<div class="ligne">${W.actif ? `<button class="btn" data-a="atelier-arreter">Arrêter la surveillance</button>` : W.dir ? `<button class="btn lumiere" data-a="atelier-reactiver">👁 Réactiver la surveillance</button><button class="btn mini fantome" data-a="atelier-dossier">Autre dossier</button>` : `<button class="btn lumiere" data-a="atelier-dossier">📁 Autoriser le dossier Téléchargements</button>`}
-      <button class="btn ${W.actif ? "lumiere" : ""}" data-a="atelier-consignes" ${n ? "" : "disabled"}>📋 Copier les consignes pour Claude (${n})</button></div>`
+      <button class="btn ${W.actif ? "lumiere" : ""}" data-a="atelier-consignes" ${n ? "" : "disabled"}>📋 Copier les consignes pour Claude (${n})</button></div>
+      ${n ? `<details class="prompts"><summary>Voir les consignes de l'atelier (${n} élément(s))</summary><textarea id="atelier-consignes-texte" readonly style="min-height:160px">${esc(consignesClaude())}</textarea></details>` : ""}`
     : `<p class="petit">⚠ La surveillance d'un dossier demande Chrome ou Edge sur ordinateur.</p>`}
   </div>`;
 }
@@ -1658,7 +1661,7 @@ function ouvrirPont(demande, valider) {
         <li>Clique sur <b>Copier la demande</b>, puis colle-la dans une nouvelle conversation sur <a href="https://claude.ai/new" target="_blank" rel="noopener">claude.ai</a>.</li>
         <li>Copie toute la réponse de Claude (bouton « Copier » sous sa réponse) et colle-la ci-dessous, puis <b>Valider</b>.</li>
       </ol>
-      <p class="petit">Avec Claude in Chrome, tu peux lui dire : « Dans l'onglet Annie Studio, lis la demande, rédige toi-même la réponse demandée, colle-la dans la case Réponse de Claude puis clique Valider. »</p>
+      <p class="petit">🤖 Avec Claude in Chrome, plus de copier-coller : <button class="btn mini" id="pont-chrome">Copier la consigne pour Claude in Chrome</button> et colle-la une fois dans son panneau. Il répondra lui-même à chaque fenêtre.</p>
       <label class="ch" style="margin-top:10px">La demande <textarea id="pont-demande" readonly style="min-height:110px;font-size:12.5px">${esc(demande)}</textarea></label>
       <div class="ligne" style="margin:8px 0 14px"><button class="btn lumiere" id="pont-copier">📋 Copier la demande</button><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Ouvrir claude.ai ↗</a><span class="petit">${Math.round(demande.length / 1000)} k caractères</span></div>
       <label class="ch">Réponse de Claude <textarea id="pont-reponse" placeholder="Colle ici toute la réponse de Claude" style="min-height:150px"></textarea></label>
@@ -1667,6 +1670,7 @@ function ouvrirPont(demande, valider) {
     $(".fenetre").style.width = "min(760px, 96vw)";
     $(".voile")?.removeAttribute("data-a");
     const fin = (err, val) => { fermer(); err ? ko(err) : ok(val); };
+    $("#pont-chrome").onclick = () => copier(consigneClaudeChrome(), "Consigne copiée : colle-la dans le panneau Claude in Chrome.");
     $("#pont-copier").onclick = async () => { try { await navigator.clipboard.writeText(demande); toast("Demande copiée : colle-la dans claude.ai.", "ok"); } catch (e) { $("#pont-demande").select(); toast("Sélection faite : copie avec Ctrl + C."); } };
     $("#pont-annuler").onclick = $("#pont-fermer").onclick = () => fin(new Error("Demande à Claude annulée."));
     $("#pont-valider").onclick = () => {
@@ -1679,13 +1683,51 @@ function ouvrirPont(demande, valider) {
   });
 }
 
+
+/* ======================================================================
+   BASCULE AUTOMATIQUE ET CLAUDE IN CHROME AUX COMMANDES
+   ====================================================================== */
+/* Avec l'abonnement Claude (site), rien ne passe par Puter : images ChatGPT et vidéos Grok Bot via Claude in Chrome. */
+function basculeChrome(p, force = false) {
+  if (ARTEFACT || p.ia.moteur !== "abonnement") return false;
+  if (p.ia.basculeChrome && !force) return false;
+  let change = false;
+  if (!MODELES_IMAGE.find(m => m.id === p.ia.image)?.chrome) { p.ia.image = "chatgpt-chrome"; change = true; }
+  if (!MODELES_VIDEO.find(m => m.id === p.ia.video)?.chrome) { p.ia.video = "grok-chrome"; p.ia.secondes = 10; change = true; }
+  p.ia.basculeChrome = true;
+  if (change && p.prod) {
+    p.prod.persos?.forEach(x => { if (!x.img && x.etat === "erreur") x.etat = "attente"; });
+    p.prod.scenes?.forEach(x => { if (!x.img && x.imgEtat === "erreur") x.imgEtat = "attente"; if (!x.vid && !x.local && x.vidEtat === "erreur") x.vidEtat = "attente"; });
+  }
+  return change;
+}
+function consigneClaudeChrome() {
+  return `CLAUDE IN CHROME — TU PRENDS LA MAIN SUR MON SITE ANNIE STUDIO
+L'onglet Annie Studio (joicinebernard.github.io/Annie-ai-studio) est ouvert. Tu travailles à ma place, sans me poser de questions dans le chat, jusqu'à ce que je te dise d'arrêter. Regarde l'onglet Annie Studio toutes les 10 secondes.
+
+1. ÉCRITURE (le copier-coller, c'est toi) : chaque fois qu'une fenêtre « Demande pour Claude » s'ouvre dans Annie Studio, lis EN ENTIER le texte de la case « La demande », rédige TOI-MÊME la réponse en suivant exactement la demande et son format (en général uniquement du JSON valide, sans texte autour), colle-la dans la case « Réponse de Claude » puis clique sur « Valider la réponse ✓ ». N'ouvre pas claude.ai. Si un message rouge dit que le format n'est pas bon, corrige ta réponse et valide à nouveau.
+
+2. IMAGES ET VIDÉOS (étape Production) : quand l'encadré « Atelier Claude in Chrome » affiche des éléments à faire, ouvre « Voir les consignes de l'atelier » et suis ces consignes à la lettre (images avec ChatGPT, vidéos avec Grok Bot puis Grok Imagine seulement s'il n'y a plus de crédit, un téléchargement par élément, dans l'ordre). Si la surveillance du dossier n'est pas active (« Surveillance arrêtée »), demande-moi une seule fois de cliquer sur « Autoriser le dossier Téléchargements » : la fenêtre de choix du dossier, c'est moi qui la valide.
+
+3. PAS À PAS : quand la production attend (« Reprendre la génération automatique »), clique dessus. Ne valide pas les scènes, ne change pas mes choix (histoire, langue, style, format, durée, résolution) et ne supprime rien : je vérifie moi-même.
+
+4. SÉCURITÉ : ne paie rien, ne clique jamais sur « Upgrade » ou un achat, ne change aucun réglage de compte, n'accepte aucune nouvelle condition. En cas de blocage, arrête-toi et dis-moi en une phrase ce qui bloque.`;
+}
+function vueClaudeChrome() {
+  if (ARTEFACT || S.ia.moteur !== "abonnement") return "";
+  return `<div class="carte pile conseil" style="margin-top:14px">
+    <div class="ligne"><div class="espace"><b>🤖 Laisse Claude in Chrome tout faire</b><p class="petit">Colle cette consigne une seule fois dans le panneau Claude in Chrome : il répondra lui-même à chaque « Demande pour Claude » (plus de copier-coller), puis fera les images et les vidéos avec ChatGPT et Grok Bot.</p></div>
+    <button class="btn lumiere" data-a="claude-chrome">📋 Copier la consigne pour Claude in Chrome</button></div>
+  </div>`;
+}
+
 /* ======================================================================
    ÉVÉNEMENTS
    ====================================================================== */
 const A = {
   aller: el => aller(+el.dataset.i),
   fermer: () => fermer(),
-  moteur: el => { S.ia.moteur = el.dataset.v; S.ia.moteurChoisi = true; IA.regler?.({ abonnement: S.ia.moteur === "abonnement" }); sauver(); $$(".moteur").forEach(b => b.classList.toggle("sel", b.dataset.v === S.ia.moteur)); if ($(".fenetre")) ouvrirReglages(); },
+  moteur: el => { S.ia.moteur = el.dataset.v; S.ia.moteurChoisi = true; IA.regler?.({ abonnement: S.ia.moteur === "abonnement" }); if (basculeChrome(S, true)) toast("Avec ton abonnement : images par ChatGPT et vidéos par Grok Bot via Claude in Chrome (sans Puter).", "ok"); sauver(); $$(".moteur").forEach(b => b.classList.toggle("sel", b.dataset.v === S.ia.moteur)); if ($(".fenetre")) ouvrirReglages(); },
   connexion: async () => { try { await IA.connecter(); toast("Connecté aux IA ✓", "ok"); } catch (e) { toast(e.message, "err"); } if ($(".fenetre")) ouvrirReglages(); await rendre(); },
   mode: async el => { S.source.mode = el.dataset.v; sauver(); await rendre(); },
   genre: async el => { const g = el.dataset.v, l = S.source.genres; l.includes(g) ? l.splice(l.indexOf(g), 1) : l.push(g); sauver(); el.classList.toggle("sel"); },
@@ -1749,6 +1791,7 @@ const A = {
   "pdf-histoire": () => histoireDepuisPDF(),
   "style-claude": () => claudeChoisitStyle(),
   "perso-format": async el => { S.persoFormat = el.dataset.v; sauver(); await rendre(); },
+  "claude-chrome": () => copier(consigneClaudeChrome(), "Consigne copiée : colle-la une seule fois dans le panneau Claude in Chrome."),
   "atelier-envoyer": () => atelierEnvoyer(aFaireChrome()),
   "atelier-phrase": () => copier(phraseConnexion(), "Phrase copiée : colle-la dans une conversation Claude sur ton ordinateur (avec Claude in Chrome)."),
   "atelier-reactiver": () => surveillerReactiver(),
@@ -1875,6 +1918,7 @@ function reparer(p) {
   const r = { ...base, ...p, ia: { ...base.ia, ...p.ia }, source: { ...base.source, ...p.source }, prod: { ...base.prod, ...p.prod }, montage: { ...base.montage, ...p.montage }, st: { ...base.st, ...p.st }, duree: { ...base.duree, ...p.duree }, export: { ...base.export, ...p.export } };
   r.atelierVus = r.atelierVus || {};
   if (!ARTEFACT && !r.ia.moteurChoisi && r.ia.moteur === "claude") r.ia.moteur = "abonnement";
+  basculeChrome(r);
   if (ARTEFACT) {
     if (!modelesImage().some(m => m.id === r.ia.image)) r.ia.image = "chatgpt-chrome";
     if (!modelesVideo().some(m => m.id === r.ia.video)) { r.ia.video = "grok-chrome"; r.ia.secondes = 10; }
