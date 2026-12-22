@@ -308,6 +308,7 @@ const VUES = {
     return entete("Style d'image", "Choisis ton <span class='dore'>style</span> parmi 63", "Chaque image montre le rendu du style. Survole-la pour lire sa description.") + `
       <div class="ligne" style="margin-bottom:16px"><input type="text" id="filtre-style" placeholder="Rechercher un style (cristal, néon, Pixar, chats…)" value="${esc(P.filtreStyle || "")}" style="max-width:380px">
       <span class="espace"></span>${S.style ? `<span class="puce">Choisi : ${esc(styleCourant()?.nom || "")}</span>` : ""}</div>
+      ${vueConseilStyle()}
       ${S.source.analyse?.style_suggere && STYLES.find(s => s.id === S.source.analyse.style_suggere) ? `<p class="petit" style="margin-bottom:12px">💡 D'après la vidéo analysée, je te conseille : <b>${esc(STYLES.find(s => s.id === S.source.analyse.style_suggere).nom)}</b></p>` : ""}
       <div class="grille g8">${STYLES.filter(s => !filtre || (s.nom + " " + s.desc + " " + s.ideal).toLowerCase().includes(filtre)).map(s => `
         <button class="choix style-c ${S.style === s.id ? "sel" : ""}" data-a="pose" data-champ="style" data-v="${s.id}" title="${esc(s.long || s.desc)}">
@@ -1595,6 +1596,46 @@ Format : {"identite": "l'identité des textes en une ligne", "miniatures": ["pro
   } catch (e) { journal("Miniatures : modèle V4.2 indisponible (" + e.message + "), j'utilise le prompt simple."); }
 }
 
+
+/* ======================================================================
+   STYLE CHOISI PAR CLAUDE selon l'histoire (comme le « Conseillé pour ton histoire » de la V4.2)
+   ====================================================================== */
+function vueConseilStyle() {
+  const c = S.styleConseil, h = histoire();
+  const st = c && STYLES.find(x => x.num === c.n);
+  if (P.enCours && P.tache === "style") return `<div class="carte attente" style="margin-bottom:18px"><div class="spin"></div>Claude lit ton histoire et choisit le style…</div>`;
+  if (!st || c.histoire !== h?.titre) return `<div class="carte conseil" style="margin-bottom:18px"><div class="ligne"><div class="espace"><b>✨ Laisse Claude choisir</b><p class="petit">Claude lit ton histoire${h ? ` « ${esc(h.titre)} »` : ""} et choisit directement le style qui lui va le mieux parmi les 63.</p></div><button class="btn lumiere" data-a="style-claude" ${h && !P.enCours ? "" : "disabled"}>✨ Claude choisit le style</button></div></div>`;
+  const alts = (c.alternatives || []).map(n => STYLES.find(x => x.num === n)).filter(Boolean);
+  return `<div class="carte conseil" style="margin-bottom:18px;display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+    <img src="${st.img}" alt="" style="width:92px;aspect-ratio:9/16;object-fit:cover;border-radius:12px">
+    <div class="espace" style="min-width:220px"><b>💡 Conseillé pour ton histoire : ${esc(st.nom)}</b><p class="petit" style="margin-top:4px">${esc(c.pourquoi || "")}</p>
+      ${alts.length ? `<div class="chips" style="margin-top:8px"><span class="petit">Autres bons choix :</span>${alts.map(a => `<button class="chip ${S.style === a.id ? "sel" : ""}" data-a="pose" data-champ="style" data-v="${a.id}">${esc(a.nom)}</button>`).join("")}</div>` : ""}</div>
+    <div class="ligne">${S.style === st.id ? `<span class="statut ok">✓ Choisi par Claude</span>` : `<button class="btn lumiere" data-a="pose" data-champ="style" data-v="${st.id}">Prendre ce style</button>`}<button class="btn mini fantome" data-a="style-claude">↻ Redemander</button></div>
+  </div>`;
+}
+async function claudeChoisitStyle() {
+  const h = histoire();
+  if (!h) { toast("Choisis d'abord ton histoire.", "err"); return; }
+  if (!IA.connecte()) { try { await IA.connecter(); } catch (e) { toast(e.message, "err"); return; } }
+  P.enCours = true; P.tache = "style"; await rendre();
+  try {
+    const r = await IA.json(`Tu es directeur artistique. CONSEILLER UN STYLE : choisis, pour cette histoire de série vidéo courte, le style d'image qui la servira le mieux parmi les 63 styles ci-dessous (univers, ton, émotions, public).
+HISTOIRE : ${h.titre} — ${h.accroche || ""}
+${h.resume || ""}
+Genre : ${h.genre || ""} · Ton : ${h.ton || ""} · Personnages : ${(h.personnages || []).map(p => p.nom + " (" + (p.role || "") + ")").join(", ")}
+${S.prod.pdf?.texte ? "Extrait du document de l'utilisatrice : " + S.prod.pdf.texte.slice(0, 3000) : ""}
+STYLES : ${STYLES.map(x => `${x.num}. ${x.nom} — ${x.desc} (idéal : ${x.ideal})`).join("\n")}
+Format : {"n": numéro du meilleur style, "pourquoi": "une phrase en français qui explique ce choix pour CETTE histoire", "alternatives": [deux autres numéros pertinents]}`, { moteur: S.ia.moteur, modele: S.ia.modeles[S.ia.moteur] });
+    const st = STYLES.find(x => x.num === +r.n);
+    if (!st) throw new Error("Claude n'a pas donné de style valide, réessaie.");
+    S.styleConseil = { n: st.num, pourquoi: r.pourquoi || "", alternatives: (r.alternatives || []).map(Number).filter(n => n !== st.num && STYLES.some(x => x.num === n)).slice(0, 2), histoire: h.titre };
+    S.style = st.id;
+    sauver();
+    toast(`Claude a choisi le style « ${st.nom} » ✓`, "ok");
+  } catch (e) { toast(e.message, "err"); }
+  finally { P.enCours = false; await rendre(); }
+}
+
 /* ======================================================================
    ÉVÉNEMENTS
    ====================================================================== */
@@ -1614,6 +1655,7 @@ const A = {
     S[ch] = el.dataset.v;
     if (ch === "format" && avant && avant !== S.format && S.prod.scenes.some(s => s.img)) toast("Format changé : refais les images et vidéos concernées en production si besoin.");
     sauver(); $$(`[data-a=pose][data-champ="${ch}"]`).forEach(b => b.classList.toggle("sel", b.dataset.v === S[ch])); majPied();
+    if (ch === "style" && S.styleConseil) { const y = window.scrollY; await rendre(); window.scrollTo(0, y); }
   },
   duree: el => { S.duree.s = +el.dataset.v; S.duree.brut = DUREES_RAPIDES.find(d => d.s === S.duree.s)?.nom || String(S.duree.s); sauver(); rendre(); },
   apercus: () => genererApercus(),
@@ -1662,6 +1704,7 @@ const A = {
   "pdf-retirer": async () => { S.prod.pdf = null; sauver(); await rendre(); toast("PDF retiré. « Réécrire le scénario » repartira de l'histoire choisie."); },
   "pdf-utiliser": () => utiliserPDF(),
   "pdf-histoire": () => histoireDepuisPDF(),
+  "style-claude": () => claudeChoisitStyle(),
   "perso-format": async el => { S.persoFormat = el.dataset.v; sauver(); await rendre(); },
   "atelier-envoyer": () => atelierEnvoyer(aFaireChrome()),
   "atelier-phrase": () => copier(phraseConnexion(), "Phrase copiée : colle-la dans une conversation Claude sur ton ordinateur (avec Claude in Chrome)."),
